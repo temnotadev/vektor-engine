@@ -1,5 +1,3 @@
-
-
 #extension GL_EXT_ray_query : require
 
 const float PI       = 3.14159265359;
@@ -26,7 +24,7 @@ layout(set = 0, binding = 1, std140) uniform FrameUBO {
     vec4  skyZenith;   
     vec4  skyHorizon;  
         vec4  jitter;      
-    vec4  ssrParams;   // x = ssrOpacity (0..1), y = screen-edge fade width (UV), z = temporal history weight (0 = off), w = reserved
+    vec4  ssrParams;   // x = ssrOpacity (0..1), y = screen-edge fade width (UV), z = temporal history weight (0 = off), w = off-screen RT fallback strength (0 = off)
 } U;
 
 struct Tri {
@@ -532,4 +530,23 @@ float ssrBilateralWeight(SsrSurf c, SsrSurf s, float footprintPx) {
     float wz   = exp(-pd / tol);
     float wn   = pow(max(dot(c.n, s.n), 0.0), SSR_BILATERAL_NORMAL_POW);
     return wz * wn;
+}
+
+// ---------------------------------------------------------------------------
+// SSR reflection weighting. Shared by composite.comp (final resolve) and ssr_half.comp (decides whether
+// the off-screen RT fallback is worth tracing), so both always agree on how visible a reflection is.
+// ---------------------------------------------------------------------------
+#define SSR_F0_DIELECTRIC     0.04   // F0 of a non-metal at reflectivity 0 (the material's `reflectivity` lerps it to 1)
+#define SSR_ROUGH_FADE_START  0.45   // reflections start to fade out above this roughness ...
+
+// F0: dielectric base lerped towards 1 by the material's `reflectivity` (mat.z), towards the albedo by `metallic` (mat.x).
+vec3 ssrF0(vec4 mat, vec3 albedo) {
+    return mix(vec3(mix(SSR_F0_DIELECTRIC, 1.0, clamp(mat.z, 0.0, 1.0))), albedo, clamp(mat.x, 0.0, 1.0));
+}
+
+// Schlick Fresnel with the roughness-aware grazing term (Lagarde): rough surfaces can't reach F = 1
+// at grazing angles, which is what makes their reflections fade instead of turning into mirrors.
+vec3 ssrFresnel(vec3 F0, float NdotV, float roughness) {
+    float k = pow(1.0 - clamp(NdotV, 0.0, 1.0), 5.0);
+    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * k;
 }

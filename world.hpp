@@ -432,6 +432,7 @@ struct World {
     float ssrOpacity = 1.0f;                         // overall SSR transparency 0..1
     float ssrEdgeFade = 0.10f;                       // screen-border fade width (UV units)
     float ssrTemporal = 0.90f;                       // SSR history weight, 0 = off
+    float ssrRt = 1.0f;                              // off-screen / back-face RT fallback strength 0..1, 0 = off (zero cost)
     int dlssMode = 0;                                 
     V3 skyZenith{0.10f, 0.18f, 0.35f};                
     V3 skyHorizon{0.55f, 0.62f, 0.72f};               
@@ -464,7 +465,7 @@ struct World {
         sounds.clear();
         physics.clear();
         areaLights = true; giMode = 1; giRate = 1; giOffscreenRate = 8; cacheCellSize = 0.3f;
-        denoise = 1.0f; ssrBlur = 2.0f; ssrOpacity = 1.0f; ssrEdgeFade = 0.10f; ssrTemporal = 0.90f; dlssMode = 0; camCollide = false; camLocked = false; camRadius = 0.3f;
+        denoise = 1.0f; ssrBlur = 2.0f; ssrOpacity = 1.0f; ssrEdgeFade = 0.10f; ssrTemporal = 0.90f; ssrRt = 1.0f; dlssMode = 0; camCollide = false; camLocked = false; camRadius = 0.3f;
         playerController = false; playerGravity = true; playerGrounded = false; playerVelocityY = 0.0f;
         playerRadius = 0.3f; playerHeight = 1.8f; playerEyeHeight = 1.62f;
         playerSpeed = 4.5f; playerJumpSpeed = 5.2f;
@@ -1503,6 +1504,11 @@ private:
             // SSR temporal accumulation: history weight, 0 = off, ~0.9 = about 10 frames.
             if (!need(t, 2, ln, "ssr_temporal <value 0..0.98>")) return;
             w.ssrTemporal = std::clamp(num(t[1], ln), 0.0f, 0.98f);
+        } else if (c == "ssr_rt") {
+            // Off-screen / back-face reflection fallback (low quality ray vs. the RT proxy, shaded from the radiance cache).
+            // 0 = off (no rays traced), 1 = full strength. Needs gi cache or gi screen.
+            if (!need(t, 2, ln, "ssr_rt <value 0..1>")) return;
+            w.ssrRt = std::clamp(num(t[1], ln), 0.0f, 1.0f);
         } else if (c == "shader") {
     if (!need(t, 3, ln, "shader <id> <file> [stage gbuffer|post] [groups x y z] [manual] | shader <id> on|off|run | shader <id> param <slot> <value>")) return;
     CustomShader* s = nullptr;

@@ -310,7 +310,7 @@ struct FrameUBO {
     float skyZenith[4];
     float skyHorizon[4];
     float jitter[4];
-    float ssrParams[4];   // x = ssrOpacity, y = ssr edge fade width, z = ssr temporal weight
+    float ssrParams[4];   // x = ssrOpacity, y = ssr edge fade width, z = ssr temporal weight, w = ssr RT fallback strength
 };
 
 struct Camera { V3 pos{0, 2.5f, 8.5f}; float yaw = 0, pitch = 0; };   
@@ -1470,7 +1470,7 @@ std::printf("BVH: %zu nodes, root power=%.4f, bmin=(%.2f,%.2f,%.2f), bmax=(%.2f,
         u.misc4[0] = cacheBudget; u.misc4[1] = cacheCursor; u.misc4[2] = cacheEntries; u.misc4[3] = numTris;
                 const bool nrdEnabled = world.denoise > 0.0f;
         u.params3[0] = 2.5f; u.params3[1] = 12.0f; u.params3[2] = world.denoise; u.params3[3] = world.ssrBlur;
-        u.ssrParams[0] = world.ssrOpacity; u.ssrParams[1] = world.ssrEdgeFade; u.ssrParams[2] = world.ssrTemporal; u.ssrParams[3] = 0.0f;
+        u.ssrParams[0] = world.ssrOpacity; u.ssrParams[1] = world.ssrEdgeFade; u.ssrParams[2] = world.ssrTemporal; u.ssrParams[3] = world.ssrRt;
         setV(u.skyZenith,  world.skyZenith  * world.skyIntensity);
         setV(u.skyHorizon, world.skyHorizon * world.skyIntensity);                                 
 #ifdef RTENGINE_HAS_DLSS

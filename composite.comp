@@ -10,8 +10,7 @@ vec3 aces(vec3 x) {
 
 // ---- SSR resolve ------------------------------------------------------------------------------
 // Tunables for the reflection blend.
-#define SSR_F0_DIELECTRIC     0.04   // F0 of a non-metal at reflectivity 0 (the material's `reflectivity` lerps it to 1)
-#define SSR_ROUGH_FADE_START  0.45   // reflections start to fade out above this roughness ...
+// (SSR_F0_DIELECTRIC, SSR_ROUGH_FADE_START, ssrF0() and ssrFresnel() now live in common.glsl so ssr_half.comp can share them)
 #define SSR_UPSAMPLE_FOOTPRINT_PX 3.0 // bilateral slack of the upsample (full-res px)
 
 // Bilinear + bilateral upsample of the half-res SSR buffer (uSSRHistCur, premultiplied coverage).
@@ -41,13 +40,6 @@ vec4 ssrUpsample(ivec2 ip) {
         }
     }
     return acc / max(wsum, 1e-6);
-}
-
-// Schlick Fresnel with the roughness-aware grazing term (Lagarde): rough surfaces can't reach F = 1
-// at grazing angles, which is what makes their reflections fade instead of turning into mirrors.
-vec3 ssrFresnel(vec3 F0, float NdotV, float roughness) {
-    float k = pow(1.0 - clamp(NdotV, 0.0, 1.0), 5.0);
-    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * k;
 }
 
 vec3 blurSpecular(ivec2 centerPx) {
@@ -117,7 +109,7 @@ void main() {
 
                 // F0: dielectric base lerped towards 1 by the material's `reflectivity`, towards the
                 // albedo by `metallic`.
-                vec3 F0 = mix(vec3(mix(SSR_F0_DIELECTRIC, 1.0, clamp(mat.z, 0.0, 1.0))), alb.rgb, metallic);
+                vec3 F0 = ssrF0(mat, alb.rgb);
                 vec3 F  = ssrFresnel(F0, NdotV, roughness);
 
                 // finalReflectionAlpha = ssrHitMask * fresnel * edgeFade * ssrOpacity
