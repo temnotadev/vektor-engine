@@ -1,7 +1,27 @@
-// main engine code
+
 
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <wingdi.h>
+#ifdef small
+#undef small
+#endif
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
+#endif
 
 #include <NRD.h>
 #include <NRI.h>
@@ -51,6 +71,154 @@ static PFN_vkGetAccelerationStructureDeviceAddressKHR pfnGetASAddr;
 
 struct Buffer { VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; VkDeviceAddress addr = 0; void* map = nullptr; };
 struct Image  { VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; };
+
+struct UiGpuElement {
+    float rect[4];
+    float color[4];
+    uint32_t meta[4];
+    uint32_t chars[MAX_UI_TEXT_CHARS];
+};
+static_assert(sizeof(UiGpuElement) == 304, "UiGpuElement must match the std430 UiElementGpu struct");
+constexpr uint32_t UI_FONT_FIRST_CHAR = 32;
+constexpr uint32_t UI_FONT_GLYPH_COUNT = 95;
+constexpr uint32_t UI_FONT_WIDTH = 24;
+constexpr uint32_t UI_FONT_HEIGHT = 32;
+constexpr uint32_t UI_FONT_WORDS_PER_ROW = (UI_FONT_WIDTH + 7) / 8;
+constexpr uint32_t UI_FONT_ATLAS_WORDS = UI_FONT_GLYPH_COUNT * UI_FONT_HEIGHT * UI_FONT_WORDS_PER_ROW;
+struct UiGpuBuffer {
+    uint32_t count;
+    uint32_t padding[3];
+    UiGpuElement elements[MAX_UI_ELEMENTS];
+    uint32_t fontAtlas[UI_FONT_ATLAS_WORDS];
+};
+struct UiGpuFrameData {
+    uint32_t count;
+    uint32_t fontEnabled;
+    uint32_t padding[2];
+    UiGpuElement elements[MAX_UI_ELEMENTS];
+};
+static_assert(offsetof(UiGpuFrameData, elements) == offsetof(UiGpuBuffer, elements),
+              "UiGpuFrameData must match the GPU UiBuffer header");
+static uint32_t g_uiFontAtlas[UI_FONT_ATLAS_WORDS];
+static bool g_uiFontAtlasReady = false;
+
+static bool buildUiFontAtlas() {
+#ifdef _WIN32
+    std::fill(std::begin(g_uiFontAtlas), std::end(g_uiFontAtlas), 0u);
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) {
+        std::fprintf(stderr, "Segoe UI font unavailable: CreateCompatibleDC failed (%lu); using built-in font\n",
+                     GetLastError());
+        return false;
+    }
+
+    BITMAPINFO bitmapInfo{};
+    bitmapInfo.bmiHeader.biSize = sizeof(bitmapInfo.bmiHeader);
+    bitmapInfo.bmiHeader.biWidth = UI_FONT_WIDTH;
+    bitmapInfo.bmiHeader.biHeight = -static_cast<LONG>(UI_FONT_HEIGHT);
+    bitmapInfo.bmiHeader.biPlanes = 1;
+    bitmapInfo.bmiHeader.biBitCount = 32;
+    bitmapInfo.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &bitmapInfo, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap || !pixels) {
+        std::fprintf(stderr, "Segoe UI font unavailable: CreateDIBSection failed (%lu); using built-in font\n",
+                     GetLastError());
+        if (bitmap) DeleteObject(bitmap);
+        DeleteDC(dc);
+        return false;
+    }
+
+    HFONT font = CreateFontA(-26, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    if (!font) {
+        std::fprintf(stderr, "Segoe UI font unavailable: CreateFontA failed (%lu); using built-in font\n",
+                     GetLastError());
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        return false;
+    }
+
+    HGDIOBJ previousBitmap = SelectObject(dc, bitmap);
+    HGDIOBJ previousFont = SelectObject(dc, font);
+    if (!previousBitmap || previousBitmap == HGDI_ERROR || !previousFont || previousFont == HGDI_ERROR) {
+        std::fprintf(stderr, "Segoe UI font unavailable: SelectObject failed (%lu); using built-in font\n",
+                     GetLastError());
+        if (previousFont && previousFont != HGDI_ERROR) SelectObject(dc, previousFont);
+        if (previousBitmap && previousBitmap != HGDI_ERROR) SelectObject(dc, previousBitmap);
+        DeleteObject(font);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        return false;
+    }
+
+    TEXTMETRICA metrics{};
+    if (!GetTextMetricsA(dc, &metrics)) {
+        std::fprintf(stderr, "Segoe UI font unavailable: GetTextMetricsA failed (%lu); using built-in font\n",
+                     GetLastError());
+        SelectObject(dc, previousFont);
+        SelectObject(dc, previousBitmap);
+        DeleteObject(font);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        return false;
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, static_cast<COLORREF>(0x00ffffffu));
+    const int top = std::max(0, (static_cast<int>(UI_FONT_HEIGHT) - static_cast<int>(metrics.tmHeight)) / 2);
+    auto* bitmapPixels = static_cast<uint32_t*>(pixels);
+    for (uint32_t glyph = 0; glyph < UI_FONT_GLYPH_COUNT; ++glyph) {
+        std::memset(bitmapPixels, 0, UI_FONT_WIDTH * UI_FONT_HEIGHT * sizeof(uint32_t));
+        char character = static_cast<char>(UI_FONT_FIRST_CHAR + glyph);
+        SIZE extent{};
+        if (!GetTextExtentPoint32A(dc, &character, 1, &extent)) {
+            std::fprintf(stderr, "Segoe UI font unavailable: failed to measure ASCII glyph %u (%lu); using built-in font\n",
+                         UI_FONT_FIRST_CHAR + glyph, GetLastError());
+            SelectObject(dc, previousFont);
+            SelectObject(dc, previousBitmap);
+            DeleteObject(font);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            std::fill(std::begin(g_uiFontAtlas), std::end(g_uiFontAtlas), 0u);
+            return false;
+        }
+        int textX = std::max(0, (static_cast<int>(UI_FONT_WIDTH) - static_cast<int>(extent.cx)) / 2);
+        if (!TextOutA(dc, textX, top, &character, 1)) {
+            std::fprintf(stderr, "Segoe UI font unavailable: failed to rasterize ASCII glyph %u (%lu); using built-in font\n",
+                         UI_FONT_FIRST_CHAR + glyph, GetLastError());
+            SelectObject(dc, previousFont);
+            SelectObject(dc, previousBitmap);
+            DeleteObject(font);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            std::fill(std::begin(g_uiFontAtlas), std::end(g_uiFontAtlas), 0u);
+            return false;
+        }
+
+        for (uint32_t y = 0; y < UI_FONT_HEIGHT; ++y) {
+            for (uint32_t x = 0; x < UI_FONT_WIDTH; ++x) {
+                uint32_t pixel = bitmapPixels[y * UI_FONT_WIDTH + x];
+                uint32_t coverage = std::max(std::max((pixel >> 16) & 0xffu, (pixel >> 8) & 0xffu), pixel & 0xffu);
+                uint32_t packed = (coverage * 15u + 127u) / 255u;
+                uint32_t wordIndex = (glyph * UI_FONT_HEIGHT + y) * UI_FONT_WORDS_PER_ROW + x / 8;
+                g_uiFontAtlas[wordIndex] |= packed << ((x % 8) * 4);
+            }
+        }
+    }
+
+    SelectObject(dc, previousFont);
+    SelectObject(dc, previousBitmap);
+    DeleteObject(font);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return true;
+#else
+    std::fprintf(stderr, "Segoe UI font unavailable on this platform; using built-in font\n");
+    return false;
+#endif
+}
+
 
 static uint32_t findMem(uint32_t bits, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred = 0) {
     for (int pass = 0; pass < 2; ++pass) {
@@ -310,7 +478,7 @@ struct FrameUBO {
     float skyZenith[4];
     float skyHorizon[4];
     float jitter[4];
-    float ssrParams[4];   // x = ssrOpacity, y = ssr edge fade width, z = ssr temporal weight, w = ssr RT fallback strength
+    float ssrParams[4];   
 };
 
 struct Camera { V3 pos{0, 2.5f, 8.5f}; float yaw = 0, pitch = 0; };   
@@ -427,6 +595,8 @@ static const char* kDefaultScript =
 
 
 int main(int argc, char** argv) {
+    g_uiFontAtlasReady = buildUiFontAtlas();
+    if (g_uiFontAtlasReady) std::printf("Scribe font: Segoe UI raster atlas initialized\n");
     uint32_t W = 1920, H = 1080;
     constexpr int NP = 10;   
     constexpr int NSTAT = NP + 1;
@@ -734,6 +904,7 @@ int activeDlssMode = 0;
 
     VkExtent2D ext = caps.currentExtent;
     if (ext.width == 0xFFFFFFFFu) { int fw, fh; glfwGetFramebufferSize(window, &fw, &fh); ext = {(uint32_t)fw, (uint32_t)fh}; }
+    std::printf("Screen resolution: %ux%u\n", ext.width, ext.height);
     VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     sci.surface = surface;
     sci.minImageCount = std::min(caps.minImageCount + 1, caps.maxImageCount ? caps.maxImageCount : 8u);
@@ -794,7 +965,7 @@ int activeDlssMode = 0;
 
     
     Buffer vbuf = createBuffer(size_t(MAX_TRIS) * 9 * sizeof(float), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true);
-    // triBuf / cacheOffBuf hold the full-detail triangles followed by the RT proxy triangles (2 * MAX_TRIS)
+    
     Buffer vbufRT = createBuffer(size_t(MAX_TRIS) * 9 * sizeof(float), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true);
     Buffer triBuf = createBuffer(size_t(MAX_TRIS) * 2 * sizeof(GpuTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Buffer lightBuf = createBuffer(size_t(MAX_LIGHTS) * sizeof(GpuLight), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
@@ -802,6 +973,11 @@ int activeDlssMode = 0;
     
     Buffer lightBvhBuf = createBuffer(size_t(2 * MAX_LIGHTS - 1) * sizeof(GpuBVHNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Buffer uboBuf = createBuffer(sizeof(FrameUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+    Buffer uiBuf = createBuffer(sizeof(UiGpuBuffer), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    if (g_uiFontAtlasReady) {
+        auto* uiBytes = static_cast<uint8_t*>(uiBuf.map);
+        std::memcpy(uiBytes + offsetof(UiGpuBuffer, fontAtlas), g_uiFontAtlas, sizeof(g_uiFontAtlas));
+    }
     const uint32_t tilesX = (renderW + 15) / 16, tilesY = (renderH + 15) / 16;
     const VkDeviceSize tileBytes = 16 + 256 * 4 * 2;     
     Buffer tileBuf = createBuffer(tilesX * tilesY * tileBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
@@ -829,7 +1005,7 @@ int activeDlssMode = 0;
     Accel blas = createAccel(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, blasGeom, MAX_TRIS,
                              asProps.minAccelerationStructureScratchOffsetAlignment);
 
-    // second BLAS: simplified ray-tracing proxy (see rt_proxy.hpp)
+    
     VkAccelerationStructureGeometryKHR blasGeomRT = blasGeom;
     blasGeomRT.geometry.triangles.vertexData.deviceAddress = vbufRT.addr;
     Accel blasRT = createAccel(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, blasGeomRT, MAX_TRIS,
@@ -841,12 +1017,12 @@ int activeDlssMode = 0;
     daiRT.accelerationStructure = blasRT.as;
     VkAccelerationStructureInstanceKHR inst[2]{};
     inst[0].transform.matrix[0][0] = inst[0].transform.matrix[1][1] = inst[0].transform.matrix[2][2] = 1.0f;
-    inst[0].mask = 0x01;                         // full-detail geometry: primary rays only
+    inst[0].mask = 0x01;                         
     inst[0].flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     inst[0].accelerationStructureReference = pfnGetASAddr(g_dev, &dai);
     inst[1] = inst[0];
-    inst[1].mask = 0x02;                         // proxy geometry: secondary rays (GI, shadows, reflections)
-    inst[1].instanceCustomIndex = 0;             // set to numFullTris in rebuildWorld
+    inst[1].mask = 0x02;                         
+    inst[1].instanceCustomIndex = 0;             
     inst[1].accelerationStructureReference = pfnGetASAddr(g_dev, &daiRT);
     Buffer instBuf = createBuffer(sizeof(inst), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true);
     std::memcpy(instBuf.map, inst, sizeof(inst));
@@ -892,10 +1068,10 @@ int activeDlssMode = 0;
     Image nrdDIHalfViewZ = createImage(diW, diH, VK_FORMAT_R32_SFLOAT);
     Image nrdDIHalfOutput = createImage(diW, diH, F16);
     Image nrdDIHalfSpecOutput = createImage(diW, diH, F16);
-    Image ssrHalf = createImage(diW, diH, F16);   // final blurred SSR (binding 45)
-    Image ssrRaw  = createImage(diW, diH, F16);   // SSR trace output (binding 46)
-    Image ssrTmp  = createImage(diW, diH, F16);   // blur ping-pong (binding 47)
-    Image ssrHist[2] = {createImage(diW, diH, F16), createImage(diW, diH, F16)};   // SSR temporal history, ping-pong (bindings 48 cur / 49 prev)
+    Image ssrHalf = createImage(diW, diH, F16);   
+    Image ssrRaw  = createImage(diW, diH, F16);   
+    Image ssrTmp  = createImage(diW, diH, F16);   
+    Image ssrHist[2] = {createImage(diW, diH, F16), createImage(diW, diH, F16)};   
     Image finalImg = createImage(renderW, renderH, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     Image dlssOutput{};
 #ifdef RTENGINE_HAS_DLSS
@@ -931,8 +1107,8 @@ int activeDlssMode = 0;
     }
 
     
-    const uint32_t NB = 50;   // 44 = unused filler, 45 = uSSRHalf, 46 = uSSRRaw, 47 = uSSRTmp, 48 = uSSRHistCur, 49 = uSSRHistPrev
-    auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25; };
+    const uint32_t NB = 51;   
+    auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 50; };
     std::array<VkDescriptorSetLayoutBinding, NB> lb{};
     for (uint32_t i = 0; i < NB; ++i) {
         lb[i].binding = i; lb[i].descriptorCount = 1; lb[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -947,7 +1123,7 @@ int activeDlssMode = 0;
     VK(vkCreateDescriptorSetLayout(g_dev, &dli, nullptr, &dsl));
 
     std::array<VkDescriptorPoolSize, 5> dps = {{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 36}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 160},
+                                                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 40}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 160},
                                                 {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}}};
     VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpi.maxSets = 4; dpi.poolSizeCount = (uint32_t)dps.size(); dpi.pPoolSizes = dps.data();
@@ -979,6 +1155,7 @@ int activeDlssMode = 0;
         bufInfo[21] = {cacheOffBuf.buf, 0, VK_WHOLE_SIZE};
         bufInfo[22] = {cellBuf.buf, 0, VK_WHOLE_SIZE};
         bufInfo[25] = {lightBvhBuf.buf, 0, VK_WHOLE_SIZE};
+        bufInfo[50] = {uiBuf.buf, 0, VK_WHOLE_SIZE};
         VkImageView views[14] = {gND[cur].view, gND[prev].view, gAlbedo.view, resInit.view, resT[cur].view, resT[prev].view,
                                  resSpatial.view, gi[cur].view, gi[prev].view, finalImg.view, dirAcc[cur].view, dirAcc[prev].view, lit[cur].view, lit[prev].view};
         VkDescriptorImageInfo imgInfo[14];
@@ -1017,7 +1194,7 @@ int activeDlssMode = 0;
                 else if (i == 18) w[i].pImageInfo = &texInfo;
                 else if (i == 35) w[i].pImageInfo = &materialInfo;
                 else if (i == 36) w[i].pImageInfo = &directSpecInfo;
-                else if (i == 44 || i == 45) w[i].pImageInfo = &ssrHalfInfo;   // 44 is just a filler
+                else if (i == 44 || i == 45) w[i].pImageInfo = &ssrHalfInfo;   
                 else if (i == 46) w[i].pImageInfo = &ssrRawInfo;
                 else if (i == 47) w[i].pImageInfo = &ssrTmpInfo;
                 else if (i == 48) w[i].pImageInfo = &ssrHistCurInfo;
@@ -1073,9 +1250,9 @@ int activeDlssMode = 0;
     VkPipeline ssrPipe;
     VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &ssrPipelineInfo, nullptr, &ssrPipe));
     vkDestroyShaderModule(g_dev, ssrModule, nullptr);
-    // SSR filter chain: one shader, three pipelines (pass = specialization constant 0).
+    
     VkShaderModule ssrBlurModule = loadShader(shaderDir / "ssr_blur.comp.spv");
-    // pass 0 = horizontal, 1 = vertical, 2 = temporal resolve (same shader, see ssr_blur.comp)
+    
     VkPipeline ssrBlurPipe[3];
     for (uint32_t dir = 0; dir < 3; ++dir) {
         VkSpecializationMapEntry specEntry{0, 0, sizeof(uint32_t)};
@@ -1199,7 +1376,7 @@ int activeDlssMode = 0;
     const uint32_t candTable[6] = {1, 4, 8, 12, 16, 32};
     uint32_t frame = 0, numLights = 0, numTris = 0, nDir = 0;
     uint32_t numFullTris = 0, numProxyTris = 0;
-    RtProxyParams rtProxyParams;                         // targetRatio / maxError stuff
+    RtProxyParams rtProxyParams;                         
     bool nrdWasEnabled = false;
     uint64_t layoutHash = 0;                             
     uint32_t cacheEntries = 0, cacheCursor = 0;          
@@ -1230,19 +1407,25 @@ int activeDlssMode = 0;
     const std::vector<int> scriptKeys = [&] { return script.keys(); }();
     (void)scriptKeys;
 
+    double lastBvhLogTime = -10.0;
+    double lastRtProxyLogTime = -10.0;
     
     auto rebuildWorld = [&]() -> bool {
         Scene sc;
         sc.cellSize = world.cacheCellSize;
-        sc.proxyMode = true;                             // radiance cache lives on the proxy triangles only
+        sc.proxyMode = true;                             
         buildScene(world, sc);
         if (sc.truncated) std::fprintf(stderr, "warning: scene truncated (max %u triangles / %u lights)\n", MAX_TRIS, MAX_LIGHTS);
         std::vector<float> proxyVerts;
         RtProxyStats proxyStats = appendRtProxy(sc, proxyVerts, rtProxyParams);
         numFullTris = proxyStats.srcTris;
         numProxyTris = proxyStats.proxyTris;
-        numTris = (uint32_t)sc.tris.size();              // triBuf = full-detail tris followed by proxy tris
-        std::printf("RT proxy: %u -> %u triangles\n", numFullTris, numProxyTris);
+        numTris = (uint32_t)sc.tris.size();              
+        const double rtProxyLogTime = glfwGetTime();
+        if (rtProxyLogTime - lastRtProxyLogTime >= 10.0) {
+            std::printf("RT proxy: %u -> %u triangles\n", numFullTris, numProxyTris);
+            lastRtProxyLogTime = rtProxyLogTime;
+        }
         std::memcpy(vbuf.map, sc.verts.data(), sc.verts.size() * sizeof(float));
         std::memcpy(vbufRT.map, proxyVerts.data(), proxyVerts.size() * sizeof(float));
         inst[1].instanceCustomIndex = numFullTris;
@@ -1266,11 +1449,16 @@ nDir = (uint32_t)(mid - sc.lights.begin());
 buildLightBVH(rest, bvhNodes);
 for (auto& nd : bvhNodes)                         
     if (nd.rightOrLeaf == 0xFFFFFFFFu) nd.leftOrLight += nDir;
-if (!bvhNodes.empty())
-std::printf("BVH: %zu nodes, root power=%.4f, bmin=(%.2f,%.2f,%.2f), bmax=(%.2f,%.2f,%.2f)\n",
-        bvhNodes.size(), bvhNodes[0].power,
-        bvhNodes[0].bmin[0], bvhNodes[0].bmin[1], bvhNodes[0].bmin[2],
-        bvhNodes[0].bmax[0], bvhNodes[0].bmax[1], bvhNodes[0].bmax[2]);
+    if (!bvhNodes.empty()) {
+        const double now = glfwGetTime();
+        if (now - lastBvhLogTime >= 10.0) {
+            std::printf("BVH: %zu nodes, root power=%.4f, bmin=(%.2f,%.2f,%.2f), bmax=(%.2f,%.2f,%.2f)\n",
+                    bvhNodes.size(), bvhNodes[0].power,
+                    bvhNodes[0].bmin[0], bvhNodes[0].bmin[1], bvhNodes[0].bmin[2],
+                    bvhNodes[0].bmax[0], bvhNodes[0].bmax[1], bvhNodes[0].bmax[2]);
+            lastBvhLogTime = now;
+        }
+    }
     std::memcpy(lightBvhBuf.map, bvhNodes.data(), bvhNodes.size() * sizeof(GpuBVHNode));
         totalPower = tp > 0 ? tp : 1.0;
         
@@ -1413,7 +1601,49 @@ std::printf("BVH: %zu nodes, root power=%.4f, bmin=(%.2f,%.2f,%.2f), bmax=(%.2f,
         }
         for (int k : script.keys()) if (k != GLFW_KEY_F5 && edge[k]) script.fireKey(k);
         script.update(dt);
-        // Positional sounds: attenuate by distance and pan relative to the camera.
+        UiGpuFrameData uiData{};
+        uiData.fontEnabled = g_uiFontAtlasReady ? 1u : 0u;
+        const uint32_t uiSourceCount = static_cast<uint32_t>(
+            std::min<size_t>(world.ui.size(), MAX_UI_ELEMENTS));
+        for (uint32_t i = 0; i < uiSourceCount; ++i) {
+            const UiElement& source = world.ui[i];
+            if (!source.visible) continue;
+            UiGpuElement& target = uiData.elements[uiData.count++];
+            target.rect[0] = source.x;
+            target.rect[1] = source.y;
+            target.rect[2] = source.type == UiElementType::Panel ? source.width : source.height;
+            target.rect[3] = source.height;
+            target.color[0] = source.color.x;
+            target.color[1] = source.color.y;
+            target.color[2] = source.color.z;
+            target.color[3] = source.alpha;
+            target.meta[0] = source.type == UiElementType::Text ? 1u :
+                             source.type == UiElementType::GpuStats ? 2u : 0u;
+            target.meta[1] = 1u;
+            char stats[32];
+            const char* text = source.text.c_str();
+            size_t textLength = source.text.size();
+            if (source.type == UiElementType::GpuStats) {
+                std::snprintf(stats, sizeof(stats), "GPU %.2f ms", world.gpuFrameMs);
+                text = stats;
+                textLength = std::strlen(stats);
+            }
+            target.meta[2] = static_cast<uint32_t>(std::min<size_t>(textLength, MAX_UI_TEXT_CHARS));
+            for (uint32_t c = 0; c < target.meta[2]; ++c) {
+                target.chars[c] = static_cast<unsigned char>(text[c]);
+            }
+            if (source.type != UiElementType::Panel) {
+                float glyphWidthRatio = g_uiFontAtlasReady
+                    ? static_cast<float>(UI_FONT_WIDTH) / UI_FONT_HEIGHT
+                    : 6.0f / 7.0f;
+                target.rect[3] = source.height * glyphWidthRatio *
+                                 static_cast<float>(target.meta[2]) * float(renderH) / float(renderW);
+            }
+        }
+        const size_t uiFrameDataSize = offsetof(UiGpuFrameData, elements) +
+                                       uiData.count * sizeof(UiGpuElement);
+        std::memcpy(uiBuf.map, &uiData, uiFrameDataSize);
+        
         for (auto& s : world.sounds) {
             if (!s.spatial || !world.audio.isPlaying(s.name)) continue;
             V3 delta = s.pos - cam.pos;
@@ -1580,13 +1810,13 @@ std::printf("BVH: %zu nodes, root power=%.4f, bmin=(%.2f,%.2f,%.2f), bmax=(%.2f,
     }
 };
         for (int i = 0; i < NP; ++i) {
-            if (i == 9) {   // half-res SSR: must finish before composite reads uSSRHalf
-                VkDescriptorSet ssrSet = nrdEnabled ? compositeSets[frame & 1] : sets[frame & 1];   // same set composite uses
+            if (i == 9) {   
+                VkDescriptorSet ssrSet = nrdEnabled ? compositeSets[frame & 1] : sets[frame & 1];   
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ssrPipe);
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, playout, 0, 1, &ssrSet, 0, nullptr);
                 vkCmdDispatch(cmd, (diW + 7) / 8, (diH + 7) / 8, 1);
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
-                for (int dir = 0; dir < 3; ++dir) {   // horizontal blur, vertical blur, temporal resolve (descriptor set stays bound)
+                for (int dir = 0; dir < 3; ++dir) {   
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ssrBlurPipe[dir]);
                     vkCmdDispatch(cmd, (diW + 7) / 8, (diH + 7) / 8, 1);
                     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
@@ -1822,6 +2052,7 @@ std::printf("BVH: %zu nodes, root power=%.4f, bmin=(%.2f,%.2f,%.2f), bmax=(%.2f,
         if (now - titleTime > 1.0 && accFrames > 0) {
             double total = 0;
             for (double a : passAcc) total += a;
+            world.gpuFrameMs = static_cast<float>(total / accFrames);
             char title[300];
             std::snprintf(title, sizeof(title),
                           "game - GPU %.2f ms %zu objects %u lights (area:%s), DI:%s GI:%s rate:%d temporal:%s spatial:%s DI cand:%u bounces:%u view:%u",

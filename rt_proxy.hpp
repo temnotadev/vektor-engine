@@ -1,12 +1,12 @@
-// rt_proxy.hpp - simplified ray-tracing proxy geometry for Vektor Engine.
-//
-// Call appendRtProxy(sc, proxyVerts, params) right after buildScene(). It
-//   * leaves sc.tris[0 .. nSrc) and sc.verts untouched (the full-detail geometry used for primary rays),
-//   * appends the simplified triangles to sc.tris (indices nSrc .. nSrc+nProxy),
-//     with their own radiance-cache slots and cacheOffsets entries,
-//   * writes the proxy positions (9 floats / tri) to proxyVerts for the second BLAS.
-//
-// Needs meshoptimizer >= 0.22 (meshopt_SimplifyErrorAbsolute).
+
+
+
+
+
+
+
+
+
 #pragma once
 #include "world.hpp"
 
@@ -17,8 +17,8 @@
 #include <unordered_map>
 
 struct RtProxyParams {
-    float targetRatio = 0.25f;   // fraction of triangles to keep per material group (1.0 = no simplification)
-    float maxError    = 0.005f;  // ABSOLUTE world-space error limit. Keep small; bias secondary rays by >= this.
+    float targetRatio = 0.25f;   
+    float maxError    = 0.005f;  
 };
 
 struct RtProxyStats { uint32_t srcTris = 0, proxyTris = 0; };
@@ -34,16 +34,16 @@ inline GroupKey keyOf(const GpuTri& t) {
     GroupKey k{};
     auto bits = [](float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; };
     k[0] = bits(t.albedo[0]); k[1] = bits(t.albedo[1]); k[2] = bits(t.albedo[2]);
-    k[3] = bits(t.uv2m[2]);                                   // texture layer
-    k[4] = bits(t.material[0]); k[5] = bits(t.material[1]);   // normal layer, metallic
-    k[6] = bits(t.material[2]); k[7] = bits(t.material[3]);   // smoothness, reflectivity / ssr flag
-    k[8] = t.cache[2]; k[9] = t.cache[3];                     // wrap / filter mode
+    k[3] = bits(t.uv2m[2]);                                   
+    k[4] = bits(t.material[0]); k[5] = bits(t.material[1]);   
+    k[6] = bits(t.material[2]); k[7] = bits(t.material[3]);   
+    k[8] = t.cache[2]; k[9] = t.cache[3];                     
     return k;
 }
 
 inline bool isEmissive(const GpuTri& t) { return t.emission[0] > 0 || t.emission[1] > 0 || t.emission[2] > 0; }
 
-// Same slot allocation rule as Scene::addTri.
+
 inline void allocCache(Scene& sc, GpuTri& t) {
     V3 a = v3(t.p0), b = v3(t.p1), c = v3(t.p2);
     float longest = std::max({length(b - a), length(c - b), length(a - c)});
@@ -61,7 +61,7 @@ inline void allocCache(Scene& sc, GpuTri& t) {
     sc.layoutHash = (sc.layoutHash ^ k) * 1099511628211ull;
 }
 
-// Uniform grid over the source triangles of one group (by centroid) for UV transfer.
+
 struct Grid {
     float cell = 1.0f;
     std::unordered_map<uint64_t, std::vector<uint32_t>> map;
@@ -72,7 +72,7 @@ struct Grid {
     void insert(uint32_t id, V3 c) { map[hash(ci(c.x), ci(c.y), ci(c.z))].push_back(id); }
 };
 
-// Evaluate the (affine) UV mapping of source triangle s at world point q on its plane.
+
 inline bool uvAt(const GpuTri& s, V3 q, float& u, float& v) {
     V3 p0 = v3(s.p0), e1 = v3(s.p1) - p0, e2 = v3(s.p2) - p0, r = q - p0;
     float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2);
@@ -86,7 +86,7 @@ inline bool uvAt(const GpuTri& s, V3 q, float& u, float& v) {
     return true;
 }
 
-} // namespace rtproxy_detail
+} 
 
 inline RtProxyStats appendRtProxy(Scene& sc, std::vector<float>& proxyVerts, const RtProxyParams& prm = {}) {
     using namespace rtproxy_detail;
@@ -96,14 +96,14 @@ inline RtProxyStats appendRtProxy(Scene& sc, std::vector<float>& proxyVerts, con
     proxyVerts.clear();
 
     auto pushTri = [&](GpuTri t) {
-        if (sc.tris.size() >= size_t(nSrc) + MAX_TRIS) return;   // triBuf holds 2 * MAX_TRIS
+        if (sc.tris.size() >= size_t(nSrc) + MAX_TRIS) return;   
         allocCache(sc, t);
         sc.tris.push_back(t);
         const float* p[3] = {t.p0, t.p1, t.p2};
         for (auto* q : p) { proxyVerts.push_back(q[0]); proxyVerts.push_back(q[1]); proxyVerts.push_back(q[2]); }
     };
 
-    // bucket by material; emissive triangles are copied unchanged (light sampling relies on their exact geometry)
+    
     std::map<GroupKey, std::vector<uint32_t>> groups;
     for (uint32_t i = 0; i < nSrc; ++i) {
         const GpuTri& t = sc.tris[i];
@@ -137,7 +137,7 @@ inline RtProxyStats appendRtProxy(Scene& sc, std::vector<float>& proxyVerts, con
         size_t simpCount = meshopt_simplify(simp.data(), idx.data(), idxCount, verts.data(), vcount, 12, target,
                                             prm.maxError, meshopt_SimplifyErrorAbsolute, &err);
 
-        // spatial index of the source triangles for UV transfer
+        
         Grid grid;
         grid.cell = std::max(float(edgeSum / double(ids.size())) * 2.0f, 1e-3f);
         for (uint32_t id : ids) {
@@ -152,7 +152,7 @@ inline RtProxyStats appendRtProxy(Scene& sc, std::vector<float>& proxyVerts, con
             if (dot(cr, cr) < 1e-14f) continue;
             V3 n = normalize(cr), cen = (a + b + c) * (1.0f / 3.0f);
 
-            // nearest aligned source triangle (same plane, same facing)
+            
             int cx = grid.ci(cen.x), cy = grid.ci(cen.y), cz = grid.ci(cen.z);
             const GpuTri* best = nullptr;
             float bestD = 1e30f;
@@ -179,7 +179,7 @@ inline RtProxyStats appendRtProxy(Scene& sc, std::vector<float>& proxyVerts, con
                 for (int k = 0; k < 3 && ok; ++k) ok = uvAt(*best, pv[k], u[k], v[k]);
                 if (ok) { t.uv01[0] = u[0]; t.uv01[1] = v[0]; t.uv01[2] = u[1]; t.uv01[3] = v[1]; t.uv2m[0] = u[2]; t.uv2m[1] = v[2]; }
             }
-            if (!ok) { t.uv2m[2] = -1.0f; }   // no UV source: fall back to flat albedo (layer < 0 = untextured)
+            if (!ok) { t.uv2m[2] = -1.0f; }   
             pushTri(t);
         }
     }

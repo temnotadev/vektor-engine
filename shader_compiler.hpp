@@ -17,7 +17,7 @@ inline std::string glslcPath() {
     return "glslc";   
 }
 
-// Keep this beside the executable; std::system can mishandle non-ASCII temp paths on Windows.
+
 inline CompileResult compileGlsl(const std::filesystem::path& src, const std::filesystem::path& includeDir,
                                  const std::filesystem::path& workDir, const std::string& id) {
     namespace fs = std::filesystem;

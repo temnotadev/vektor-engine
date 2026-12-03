@@ -1,4 +1,4 @@
-// world stuff manager
+
 
 #pragma once
 
@@ -120,10 +120,10 @@ struct LightDef {
     bool strictAttenuation = false;
 };
 
-// A named sound source. `pos`/`range` are used by the editor (and are kept so
-// scripts can move sound objects), while playback itself is handled by
-// AudioSystem. A sound may be used purely as an asset (play sfx_click) or as a
-// placed object in the scene (sound ambience ... pos 0 2 0).
+
+
+
+
 struct SoundDef {
     std::string name;
     std::string path;
@@ -405,6 +405,20 @@ struct CustomShader {
     bool recompile = true;           
 };
 
+enum class UiElementType { Panel, Text, GpuStats };
+struct UiElement {
+    std::string name;
+    UiElementType type = UiElementType::Panel;
+    float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f;
+    V3 color{1.0f, 1.0f, 1.0f};
+    float alpha = 1.0f;
+    std::string text;
+    bool visible = true;
+};
+
+constexpr uint32_t MAX_UI_ELEMENTS = 64;
+constexpr uint32_t MAX_UI_TEXT_CHARS = 64;
+
 
 struct World {
     std::vector<Mesh> meshes;
@@ -413,6 +427,7 @@ struct World {
     std::vector<LightDef> lights;
     std::vector<SoundDef> sounds;
     std::vector<CustomShader> shaders;
+    std::vector<UiElement> ui;
     std::map<std::string, Material> materials;
     std::map<std::string, int> texIds, texByPath;     
     int texCount = 0;
@@ -422,6 +437,7 @@ struct World {
     std::mt19937 rng{12345};
     uint32_t spawnCounter = 0;
     bool dirty = true;                                
+    float gpuFrameMs = 0.0f;
     bool areaLights = true;                           
     int giMode = 1;                                   
     int giRate = 2;                                   
@@ -429,10 +445,10 @@ struct World {
     float cacheCellSize = 0.7f;                       
     float denoise = 1.0f;                             
     float ssrBlur = 2.0f;                            
-    float ssrOpacity = 1.0f;                         // overall SSR transparency 0..1
-    float ssrEdgeFade = 0.10f;                       // screen-border fade width (UV units)
-    float ssrTemporal = 0.90f;                       // SSR history weight, 0 = off
-    float ssrRt = 1.0f;                              // off-screen / back-face RT fallback strength 0..1, 0 = off (zero cost)
+    float ssrOpacity = 1.0f;                         
+    float ssrEdgeFade = 0.10f;                       
+    float ssrTemporal = 0.90f;                       
+    float ssrRt = 1.0f;                              
     int dlssMode = 0;                                 
     V3 skyZenith{0.10f, 0.18f, 0.35f};                
     V3 skyHorizon{0.55f, 0.62f, 0.72f};               
@@ -459,7 +475,7 @@ struct World {
         for (Mesh m : {makeCube(), makeQuad(), makeSphere()}) { meshIndex[m.name] = (int)meshes.size(); meshes.push_back(m); }
     }
     void clearScene() {                               
-        objects.clear(); lights.clear(); shaders.clear(); materials.clear(); vars.clear(); texIds.clear(); spawnCounter = 0; dirty = true;
+        objects.clear(); lights.clear(); shaders.clear(); ui.clear(); materials.clear(); vars.clear(); texIds.clear(); spawnCounter = 0; dirty = true; gpuFrameMs = 0.0f;
         audio.stopAll();
         audio.unloadAll();
         sounds.clear();
@@ -672,7 +688,7 @@ struct Scene {
     uint64_t layoutHash = 1469598103934665603ull;
     float cellSize = 0.3f;
     bool dummy = false;
-    bool proxyMode = false;   // true: full-detail tris get no radiance-cache slots (only RT proxy tris do)
+    bool proxyMode = false;   
     V3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f};
 
     void addTri(V3 a, V3 b, V3 c, V3 albedo, V3 emission, const float uv[3][2], int layer, float footprint,
@@ -950,7 +966,7 @@ private:
         }
     }
 
-    // Script comments start at line start or after whitespace, so names like "crate#" remain valid.
+    
     static std::string stripComment(const std::string& s) {
         for (size_t i = 0; i < s.size(); ++i) {
             bool boundary = i == 0 || std::isspace((unsigned char)s[i - 1]);
@@ -1087,7 +1103,80 @@ private:
 
     void command(const std::vector<std::string>& t, int ln) {
         const std::string& c = t[0];
-        if (c == "texture") {
+        if (c == "ui") {
+            if (!need(t, 3, ln, "ui panel|text|stats|show|hide|remove ...")) return;
+            if (t[1] == "panel") {
+                if (!need(t, 10, ln, "ui panel <id> x y width height r g b [alpha]")) return;
+                if (t.size() > 11) { err(ln, "usage: ui panel <id> x y width height r g b [alpha]"); return; }
+                UiElement element;
+                element.name = t[2];
+                element.type = UiElementType::Panel;
+                element.x = num(t[3], ln);
+                element.y = num(t[4], ln);
+                element.width = num(t[5], ln);
+                element.height = num(t[6], ln);
+                element.color = {std::clamp(num(t[7], ln), 0.0f, 1.0f),
+                                 std::clamp(num(t[8], ln), 0.0f, 1.0f),
+                                 std::clamp(num(t[9], ln), 0.0f, 1.0f)};
+                if (t.size() == 11) element.alpha = std::clamp(num(t[10], ln), 0.0f, 1.0f);
+                if (!(element.width > 0.0f && element.height > 0.0f)) {
+                    err(ln, "UI panel width and height must be positive");
+                    return;
+                }
+                auto it = std::find_if(w.ui.begin(), w.ui.end(), [&](const UiElement& e) { return e.name == element.name; });
+                if (it == w.ui.end()) {
+                    if (w.ui.size() >= MAX_UI_ELEMENTS) { err(ln, "too many UI elements (max 64)"); return; }
+                    w.ui.push_back(std::move(element));
+                } else *it = std::move(element);
+            } else if (t[1] == "text") {
+                if (!need(t, 10, ln, "ui text <id> x y height r g b \"text\"")) return;
+                UiElement element;
+                element.name = t[2];
+                element.type = UiElementType::Text;
+                element.x = num(t[3], ln);
+                element.y = num(t[4], ln);
+                element.height = num(t[5], ln);
+                element.color = {std::clamp(num(t[6], ln), 0.0f, 1.0f),
+                                 std::clamp(num(t[7], ln), 0.0f, 1.0f),
+                                 std::clamp(num(t[8], ln), 0.0f, 1.0f)};
+                for (size_t i = 9; i < t.size(); ++i) {
+                    if (!element.text.empty()) element.text.push_back(' ');
+                    element.text += t[i];
+                }
+                if (!(element.height > 0.0f)) { err(ln, "UI text height must be positive"); return; }
+                if (element.text.size() > MAX_UI_TEXT_CHARS) { err(ln, "UI text is limited to 64 characters"); return; }
+                auto it = std::find_if(w.ui.begin(), w.ui.end(), [&](const UiElement& e) { return e.name == element.name; });
+                if (it == w.ui.end()) {
+                    if (w.ui.size() >= MAX_UI_ELEMENTS) { err(ln, "too many UI elements (max 64)"); return; }
+                    w.ui.push_back(std::move(element));
+                } else *it = std::move(element);
+            } else if (t[1] == "stats") {
+                if (!need(t, 9, ln, "ui stats <id> x y height r g b")) return;
+                UiElement element;
+                element.name = t[2];
+                element.type = UiElementType::GpuStats;
+                element.x = num(t[3], ln);
+                element.y = num(t[4], ln);
+                element.height = num(t[5], ln);
+                element.color = {std::clamp(num(t[6], ln), 0.0f, 1.0f),
+                                 std::clamp(num(t[7], ln), 0.0f, 1.0f),
+                                 std::clamp(num(t[8], ln), 0.0f, 1.0f)};
+                if (!(element.height > 0.0f)) { err(ln, "UI stats height must be positive"); return; }
+                auto it = std::find_if(w.ui.begin(), w.ui.end(), [&](const UiElement& e) { return e.name == element.name; });
+                if (it == w.ui.end()) {
+                    if (w.ui.size() >= MAX_UI_ELEMENTS) { err(ln, "too many UI elements (max 64)"); return; }
+                    w.ui.push_back(std::move(element));
+                } else *it = std::move(element);
+            } else if (t[1] == "show" || t[1] == "hide" || t[1] == "remove") {
+                if (!need(t, 3, ln, "ui show|hide|remove <id>")) return;
+                auto it = std::find_if(w.ui.begin(), w.ui.end(), [&](const UiElement& e) { return e.name == t[2]; });
+                if (it == w.ui.end()) { err(ln, "no UI element named '" + t[2] + "'"); return; }
+                if (t[1] == "remove") w.ui.erase(it);
+                else it->visible = t[1] == "show";
+            } else {
+                err(ln, "usage: ui panel|text|stats|show|hide|remove ...");
+            }
+        } else if (c == "texture") {
             if (!need(t, 3, ln, "texture <id> <image>")) return;
             std::string path = w.resolve(t[2]);
             auto it = w.texByPath.find(path);
@@ -1467,7 +1556,7 @@ private:
             } else {
                 err(ln, "usage: sky gradient <zr zg zb> <hr hg hb> | sky color r g b | sky intensity v | sky off");
             }
-            // Sky changes do not affect geometry, so they do not require a BLAS/TLAS rebuild.
+            
         } else if (c == "collision") {
             if (!need(t, 3, ln, "collision camera on|off [radius] | collision <name|prefix*> on|off")) return;
             if (t[1] == "camera") {
@@ -1489,24 +1578,24 @@ private:
             else if (t[1] == "cellsize" && t.size() > 2) { w.cacheCellSize = std::max(0.05f, num(t[2], ln)); w.dirty = true; }
             else err(ln, "usage: gi path|cache|screen | gi rate 1|2 | gi offscreen n | gi cellsize v");
         } else if (c == "ssr_blur") {
-            // Global screen-space reflection blur strength (pixel radius scale).
+            
             if (!need(t, 2, ln, "ssr_blur <value 0..64>")) return;
             w.ssrBlur = std::clamp(num(t[1], ln), 0.0f, 64.0f);
         } else if (c == "ssr_opacity") {
-            // Overall reflection transparency, independent of roughness / Fresnel.
+            
             if (!need(t, 2, ln, "ssr_opacity <value 0..1>")) return;
             w.ssrOpacity = std::clamp(num(t[1], ln), 0.0f, 1.0f);
         } else if (c == "ssr_edge_fade") {
-            // Width of the screen-border fade, in UV units (0 = hard cut, 0.1 = 10% of the screen).
+            
             if (!need(t, 2, ln, "ssr_edge_fade <value 0..0.5>")) return;
             w.ssrEdgeFade = std::clamp(num(t[1], ln), 0.0f, 0.5f);
         } else if (c == "ssr_temporal") {
-            // SSR temporal accumulation: history weight, 0 = off, ~0.9 = about 10 frames.
+            
             if (!need(t, 2, ln, "ssr_temporal <value 0..0.98>")) return;
             w.ssrTemporal = std::clamp(num(t[1], ln), 0.0f, 0.98f);
         } else if (c == "ssr_rt") {
-            // Off-screen / back-face reflection fallback (low quality ray vs. the RT proxy, shaded from the radiance cache).
-            // 0 = off (no rays traced), 1 = full strength. Needs gi cache or gi screen.
+            
+            
             if (!need(t, 2, ln, "ssr_rt <value 0..1>")) return;
             w.ssrRt = std::clamp(num(t[1], ln), 0.0f, 1.0f);
         } else if (c == "shader") {
@@ -1548,6 +1637,8 @@ private:
     void builtin(const std::vector<std::string>& t, int ln) {
         if (t[1] == "player") {
             bool hasHeight = false;
+            bool hasPosition = false;
+            V3 startPosition{};
             for (size_t i = 2; i < t.size();) {
                 if (t[i] == "gravity" && i + 1 < t.size()) {
                     if (t[i + 1] != "on" && t[i + 1] != "off") {
@@ -1558,6 +1649,10 @@ private:
                     w.playerVelocityY = 0.0f;
                     w.playerGrounded = false;
                     i += 2;
+                } else if (t[i] == "pos" && i + 3 < t.size()) {
+                    startPosition = {num(t[i + 1], ln), num(t[i + 2], ln), num(t[i + 3], ln)};
+                    hasPosition = true;
+                    i += 4;
                 } else if (!hasHeight) {
                     float height = num(t[i], ln);
                     if (!(height > 2.0f * w.playerRadius)) {
@@ -1569,10 +1664,11 @@ private:
                     hasHeight = true;
                     ++i;
                 } else {
-                    err(ln, "usage: builtin player [height] [gravity on|off]");
+                    err(ln, "usage: builtin player [height] [gravity on|off] [pos x y z]");
                     return;
                 }
             }
+            if (hasPosition) w.camPos = startPosition;
             w.enablePlayerController();
         } else if (t[1] == "cornell") {
             execLine("spawn cornell_floor quad pos 0 0 0 size 5 1 5");

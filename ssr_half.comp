@@ -3,59 +3,59 @@
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 
-// Half-resolution screen-space reflection trace.
-//
-// One invocation = one reflection ray for a 2x2 block of full-res pixels (traced from pixel 2h+1,
-// see ssrRepPx in common.glsl). Output (uSSRRaw, then filtered by ssr_blur.comp):
-//   rgb = reflected HDR colour * coverage      a = coverage (hit mask * screen-edge fade)
-// Fresnel / roughness attenuation / ssrOpacity are NOT baked in here any more: composite.comp applies
-// them at full resolution (it needs per-pixel NdotV and F0, and baking them in cancelled out in the
-// old upsample, which divided rgb by the weighted alpha).
-//
-// Quality changes vs. the previous version:
-//   * Noise is now temporal: IGN + a golden-ratio sequence per frame, so the temporal resolve in
-//     ssr_blur.comp (pass 2) converges instead of staring at one fixed pattern.
-//   * Rays are jittered inside a roughness-driven cone (stochastic glossy reflections).
-//   * The hit blur is bilateral (depth + normal relative to the hit surface), so reflections no
-//     longer bleed across geometry edges.
-// With ssr_temporal 0 the frame term is dropped and the noise is static, like before.
-//
-// OFF-SCREEN / BACK-FACE FALLBACK (script: ssr_rt <0..1>, UBO ssrParams.w):
-//   Screen space only knows the front faces the camera sees. Wherever the SSR ray misses (it left the screen,
-//   went behind an object, or flew into the sky) -- or only hit near the screen border -- ONE extra ray is
-//   traced against the simplified RT *proxy* geometry (instance mask 0x02) and shaded as cheaply as possible:
-//   albedo (texture LOD 4) * radiance-cache irradiance. cacheLookup() has a separate back-face slot, so
-//   back sides of objects reflect with the right lighting. No shadow rays, no NEE, no normal maps. A ray that
-//   escapes shows the sky. The result is merged into the SAME premultiplied buffer ("over" operator), so
-//   ssr_blur.comp and composite.comp need no changes and no extra pass / image / barrier is added.
-//   Cost is limited to: half-res texels, only where SSR failed, only where the reflection would actually be
-//   visible (same Fresnel / roughness / opacity weighting composite uses, see ssrContribution()).
 
-// ---- tunables --------------------------------------------------------------
-#define SSR_MAX_DIST      25.6   // world units (old: 256 steps * 0.1)
-#define SSR_STRIDE        2.0    // pixels per march step (min)
-#define SSR_MAX_STEPS     96     // hard cap; stride grows to fit long rays
-#define SSR_REFINE        5      // binary-search steps after a crossing
-#define SSR_NEAR          0.05   // near clip for the ray
-#define SSR_DEPTH_BIAS    0.01   // ray must be this far behind the surface to count
-#define SSR_THICK_ABS     0.5    // thickness: max(abs, rel * depth, step delta)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#define SSR_MAX_DIST      25.6   
+#define SSR_STRIDE        2.0    
+#define SSR_MAX_STEPS     96     
+#define SSR_REFINE        5      
+#define SSR_NEAR          0.05   
+#define SSR_DEPTH_BIAS    0.01   
+#define SSR_THICK_ABS     0.5    
 #define SSR_THICK_REL     0.2
 #define SSR_BLUR_TAPS     24
-#define SSR_BLUR_MAX_PX   24.0   // footprint cap in px
-#define SSR_BLUR_FOOTPRINT_PX 4.0 // bilateral slack of the hit blur (see ssrBilateralWeight)
-#define SSR_CONE_SPREAD   0.0    // ray-direction jitter: tan(half-angle) at roughness 1 (scaled by roughness^2). 0 = off (default: the hit blur already does roughness; per-frame cone noise caused flicker)
-// --- off-screen RT fallback ---
-#define SSR_RT_MAX_DIST     48.0    // world units. Shorter = cheaper traversal; a miss beyond this shows the sky
-#define SSR_RT_FADE_START   0.5     // fraction of MAX_DIST where hit reflections start to fade out
-#define SSR_RT_BIAS         0.012   // ray origin offset along the normal; must stay > RtProxyParams::maxError (0.005)
-#define SSR_RT_ROUGH_MAX    0.85    // above this roughness the fallback is skipped (composite fades those out anyway)
-#define SSR_RT_MIN_CONTRIB  0.02    // skip when the best-case blend weight (Fresnel * rough fade * opacity) is below this
-#define SSR_RT_ALBEDO_LOD   4.0     // texture LOD for hit albedo (same as the GI hit shading): cheap + blurry
-#define SSR_RT_SKY          1       // 1 = rays that escape reflect skyRadiance(), 0 = no reflection there
-// ----------------------------------------------------------------------------
+#define SSR_BLUR_MAX_PX   24.0   
+#define SSR_BLUR_FOOTPRINT_PX 4.0 
+#define SSR_CONE_SPREAD   0.0    
 
-// Project a view-space vector to [0,1] UV (matches primaryDir(); camRight/camUp
-// carry focal scale, so the divide normalizes by their squared lengths).
+#define SSR_RT_MAX_DIST     48.0    
+#define SSR_RT_FADE_START   0.5     
+#define SSR_RT_BIAS         0.012   
+#define SSR_RT_ROUGH_MAX    0.85    
+#define SSR_RT_MIN_CONTRIB  0.02    
+#define SSR_RT_ALBEDO_LOD   4.0     
+#define SSR_RT_SKY          1       
+
+
+
+
 vec2 ssrProjectUV(vec3 v) {
     float z = dot(v, U.camFwd.xyz);
     vec2 ndc = vec2(dot(v, U.camRight.xyz) / (z * dot(U.camRight.xyz, U.camRight.xyz)),
@@ -63,28 +63,28 @@ vec2 ssrProjectUV(vec3 v) {
     return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
-// Smooth screen-border mask: 1 in the interior, 0 at UV = 0 / 1, soft ramp of `width` (in UV units).
-// Product of the two axes (instead of min) so corners fade smoothly too.
+
+
 float edgeFade(vec2 uv) {
     float w = max(U.ssrParams.y, 1e-4);
     vec2 d = smoothstep(vec2(0.0), vec2(w), min(uv, 1.0 - uv));
     return d.x * d.y;
 }
 
-// view-space depth (distance along camFwd) at a full-res pixel, or -1 on sky.
+
 float viewSpaceDepth(ivec2 sp) {
     vec4 s = imageLoad(gND, sp);
     if (s.w <= 0.0) return -1.0;
     vec2 sndc = (vec2(sp) + 0.5) / vec2(U.misc0.xy) * 2.0 - 1.0;
     sndc.y = -sndc.y;
     vec3 v = U.camFwd.xyz + sndc.x * U.camRight.xyz + sndc.y * U.camUp.xyz;
-    // dot(normalize(v), fwd) * t
+    
     return dot(v, U.camFwd.xyz) * inversesqrt(dot(v, v)) * s.w;
 }
 
-// Perspective-correct screen-space march.
-// Screen position is linear in s, and 1/z is linear in s, so the ray depth at any
-// sample is 1 / mix(k0, k1, s).
+
+
+
 bool traceSSR(vec3 p, vec3 n, vec3 dir, float jit, out ivec2 hitPixel, out float fade) {
     hitPixel = ivec2(-1);
     fade = 0.0;
@@ -99,7 +99,7 @@ bool traceSSR(vec3 p, vec3 n, vec3 dir, float jit, out ivec2 hitPixel, out float
     float dz = dot(dir, fwd);
     if (z0 <= SSR_NEAR) return false;
 
-    // Clip the ray to max distance and to the near plane.
+    
     float tMax = SSR_MAX_DIST;
     if (dz < 0.0) tMax = min(tMax, (z0 - SSR_NEAR) / (-dz));
     vec3  e  = o + dir * tMax;
@@ -109,7 +109,7 @@ bool traceSSR(vec3 p, vec3 n, vec3 dir, float jit, out ivec2 hitPixel, out float
     vec2 p1 = ssrProjectUV(e - camPos) * res;
     vec2 d  = p1 - p0;
 
-    // Clip the screen segment to the screen rectangle (p0 is on screen).
+    
     float sMax = 1.0;
     if (d.x > 0.0)      sMax = min(sMax, (res.x - 1.0 - p0.x) / d.x);
     else if (d.x < 0.0) sMax = min(sMax, (0.0 - p0.x) / d.x);
@@ -118,17 +118,17 @@ bool traceSSR(vec3 p, vec3 n, vec3 dir, float jit, out ivec2 hitPixel, out float
     sMax = max(sMax, 0.0);
 
     float major = max(abs(d.x), abs(d.y));
-    if (major * sMax < SSR_STRIDE) return false;   // ray is (almost) a point on screen
+    if (major * sMax < SSR_STRIDE) return false;   
 
-    // Stride grows for long rays so the step count stays bounded.
+    
     float stride = max(SSR_STRIDE, major * sMax / float(SSR_MAX_STEPS));
-    float ds     = stride / major;                 // screen-param per step
+    float ds     = stride / major;                 
 
     float k0 = 1.0 / z0, k1 = 1.0 / z1;
     float dk = k1 - k0;
 
     float sPrev = 0.0;
-    float sCur  = ds * (1.0 + jit);                // >= 1 stride away: no self-hit
+    float sCur  = ds * (1.0 + jit);                
 
     for (int i = 0; i < SSR_MAX_STEPS; ++i) {
         float sc = min(sCur, sMax);
@@ -140,13 +140,13 @@ bool traceSSR(vec3 p, vec3 n, vec3 dir, float jit, out ivec2 hitPixel, out float
             float rayZ = 1.0 / (k0 + dk * sc);
             float gap  = rayZ - surfZ;
             if (gap > SSR_DEPTH_BIAS) {
-                // Ray depth change over one step; a steep ray can legitimately
-                // cross a surface by more than the fixed thickness.
+                
+                
                 float zPrev = 1.0 / (k0 + dk * sPrev);
                 float thick = max(max(SSR_THICK_ABS, SSR_THICK_REL * rayZ),
                                   1.5 * abs(rayZ - zPrev));
                 if (gap < thick) {
-                    // Crossed between sPrev and sc: binary-search the hit.
+                    
                     float a = sPrev, b = sc;
                     ivec2 best = ip;
                     for (int r = 0; r < SSR_REFINE; ++r) {
@@ -170,7 +170,7 @@ bool traceSSR(vec3 p, vec3 n, vec3 dir, float jit, out ivec2 hitPixel, out float
     return false;
 }
 
-// Lit source color at a full-res pixel (direct + GI), matching composite's ssrLit.
+
 vec3 ssrLit(ivec2 sp, uint mode) {
     vec4 a = imageLoad(gAlbedo, sp);
     if (a.a > 0.5) return a.rgb;
@@ -181,10 +181,10 @@ vec3 ssrLit(ivec2 sp, uint mode) {
     return col;
 }
 
-// Roughness-driven blur of the lit source around the hit: Vogel spiral, Gaussian x bilateral.
-// The bilateral term (plane-distance + normal vs. the HIT surface) stops the footprint from
-// averaging in colours of unrelated geometry behind / in front of the hit. The centre tap is always
-// included (weight 1), so thin hits can never end up with an empty footprint.
+
+
+
+
 vec3 ssrBlur(ivec2 centerPx, vec4 mat, uint mode, float rot) {
     float roughness = max(1.0 - mat.y, 0.045);
     float radius = clamp((1.0 + roughness * U.params3.w) * 6.0, 4.0, 48.0);
@@ -209,7 +209,7 @@ vec3 ssrBlur(ivec2 centerPx, vec4 mat, uint mode, float rot) {
     return acc / wsum;
 }
 
-// Stochastic glossy direction: jitter R inside a cone whose width follows roughness^2.
+
 vec3 ssrJitterDir(vec3 R, vec3 n, float roughness, vec2 u) {
     float spread = roughness * roughness * SSR_CONE_SPREAD;
     if (spread < 1e-3) return R;
@@ -219,12 +219,12 @@ vec3 ssrJitterDir(vec3 R, vec3 n, float roughness, vec2 u) {
     vec3 b = cross(R, t);
     vec3 d = normalize(R + (t * cos(phi) + b * sin(phi)) * r);
     float nd = dot(d, n);
-    if (nd < 0.02) d = normalize(d + n * (0.02 - nd));   // never dive under the surface
+    if (nd < 0.02) d = normalize(d + n * (0.02 - nd));   
     return d;
 }
 
-// Best-case weight composite.comp will give this reflection (it multiplies coverage by exactly this).
-// If even that is tiny, tracing the RT fallback would be wasted work.
+
+
 float ssrContribution(vec4 mat, vec3 albedo, vec3 n, vec3 viewDir) {
     float roughness = 1.0 - clamp(mat.y, 0.0, 1.0);
     float NdotV     = clamp(dot(n, -viewDir), 0.0, 1.0);
@@ -233,9 +233,9 @@ float ssrContribution(vec4 mat, vec3 albedo, vec3 n, vec3 viewDir) {
     return fresnel * roughAtten * clamp(U.ssrParams.x, 0.0, 1.0);
 }
 
-// Very-low-quality reflection ray against the simplified proxy BLAS.
-// Returns (radiance, coverage): coverage fades with hit distance so far reflections melt into the base colour.
-// Hit shading = albedo * radiance cache (back-face aware), exactly what gi.comp does for its bounce hits.
+
+
+
 vec4 ssrRtFallback(vec3 p, vec3 n, vec3 dir) {
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, gTLAS, gl_RayFlagsOpaqueEXT, 0x02u, p + n * SSR_RT_BIAS, 1e-3, dir, SSR_RT_MAX_DIST);
@@ -255,15 +255,15 @@ vec4 ssrRtFallback(vec3 p, vec3 n, vec3 dir) {
     vec2  b    = rayQueryGetIntersectionBarycentricsEXT(rq, true);
 
     Tri  tri  = tris[prim];
-    bool back = dot(triNormal(tri), dir) > 0.0;               // we hit the back side of this triangle
+    bool back = dot(triNormal(tri), dir) > 0.0;               
 
     vec3 rad;
     if (!back && max(tri.emission.r, max(tri.emission.g, tri.emission.b)) > 0.0)
-        rad = tri.emission.rgb;                                // emitters are copied unchanged into the proxy
+        rad = tri.emission.rgb;                                
     else
         rad = triAlbedo(tri, b, SSR_RT_ALBEDO_LOD) * cacheLookup(prim, b, back);
 
-    float l = luminance(rad);                                  // same firefly clamp as GI
+    float l = luminance(rad);                                  
     if (l > U.params.w) rad *= U.params.w / l;
     if (badf(rad.x) || badf(rad.y) || badf(rad.z)) rad = vec3(0.0);
 
@@ -272,40 +272,40 @@ vec4 ssrRtFallback(vec3 p, vec3 n, vec3 dir) {
 }
 
 void main() {
-    uvec2 hpx = gl_GlobalInvocationID.xy;                       // half-res texel
+    uvec2 hpx = gl_GlobalInvocationID.xy;                       
     ivec2 halfSize = ivec2((U.misc0.xy + 1u) / 2u);
     if (any(greaterThanEqual(hpx, uvec2(halfSize)))) return;
 
     imageStore(uSSRRaw, ivec2(hpx), vec4(0.0));
 
-    // Representative full-res pixel of the 2x2 block (same one the filters anchor to).
+    
     ivec2 fp = ssrRepPx(ivec2(hpx));
 
     vec4 nd  = imageLoad(gND, fp);
     vec4 alb = imageLoad(gAlbedo, fp);
     vec4 mat = imageLoad(gMaterial, fp);
-    if (nd.w <= 0.0) return;                    // sky
-    if (alb.a > 0.5) return;                    // emissive
-    if (!(mat.w > 0.5 && mat.y > 0.0)) return;  // ssr off / fully rough
+    if (nd.w <= 0.0) return;                    
+    if (alb.a > 0.5) return;                    
+    if (!(mat.w > 0.5 && mat.y > 0.0)) return;  
 
     vec3 viewDir = primaryDir(uvec2(fp));
     vec3 surfacePos = worldPos(uvec2(fp), nd.w);
     vec3 reflectedDir = reflect(viewDir, nd.xyz);
 
-    // Per-frame noise. Frame term only while temporal accumulation is on (ssr_temporal > 0);
-    // otherwise keep the old static pattern, which is the stable choice without accumulation.
+    
+    
     float fi = U.ssrParams.z > 0.0 ? float(U.misc0.z & 1023u) : 0.0;
     float i0 = ssrIGN(vec2(hpx));
     float i1 = ssrIGN(vec2(hpx) + vec2(17.0, 43.0));
     float i2 = ssrIGN(vec2(hpx) + vec2(61.0, 29.0));
-    float n0 = i0;                                                              // march start offset: STATIC per pixel so hit/miss coverage can't flip frame to frame
-    float n1 = fract(i1 + fi * 0.75487766625);                                  // hit-blur rotation
-    vec2  u  = fract(vec2(i1, i2) + fi * vec2(0.75487766625, 0.56984029100));   // cone sample (R2)
+    float n0 = i0;                                                              
+    float n1 = fract(i1 + fi * 0.75487766625);                                  
+    vec2  u  = fract(vec2(i1, i2) + fi * vec2(0.75487766625, 0.56984029100));   
 
     float roughness = max(1.0 - mat.y, 0.045);
     vec3 rayDir = ssrJitterDir(reflectedDir, nd.xyz, roughness, u);
 
-    // Premultiplied coverage: rgb = colour * coverage, a = coverage (hit mask * edge fade).
+    
     vec4 result = vec4(0.0);
 
     ivec2 hitPixel;
@@ -316,15 +316,15 @@ void main() {
         result = vec4(reflected * fade, fade);
     }
 
-    // Off-screen / back-face fallback. Only where SSR is missing (coverage < 1: a miss, or a hit that is
-    // fading out at the screen border) and only where the reflection would be visible.
-    // The radiance cache is only maintained in GI modes 'cache' and 'screen' (misc3.x != 0).
+    
+    
+    
     float rtK = U.misc3.x == 0u ? 0.0 : clamp(U.ssrParams.w, 0.0, 1.0);
     if (rtK > 0.0 && result.a < 0.999 && roughness <= SSR_RT_ROUGH_MAX &&
         ssrContribution(mat, alb.rgb, nd.xyz, viewDir) >= SSR_RT_MIN_CONTRIB) {
         vec4  rt  = ssrRtFallback(surfacePos, nd.xyz, rayDir);
         float cov = rt.a * rtK;
-        // "over": the SSR result stays on top, the fallback fills what is left of the coverage
+        
         result.rgb += (1.0 - result.a) * rt.rgb * cov;
         result.a   += (1.0 - result.a) * cov;
     }

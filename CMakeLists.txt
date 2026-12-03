@@ -17,14 +17,14 @@ if(NOT glfw3_FOUND)
   FetchContent_MakeAvailable(glfw)
 endif()
 
-# mesh lods
+
 include(FetchContent)
 FetchContent_Declare(meshoptimizer GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git GIT_TAG v0.22)
 FetchContent_MakeAvailable(meshoptimizer)
 
 set(REBLUR_PERFORMANCE_MODE ON CACHE BOOL "" FORCE)
 
-# denoiser nrd integration
+
 include(FetchContent)
 set(NRD_STATIC_LIBRARY ON CACHE BOOL "" FORCE)
 set(NRD_NRI ON CACHE BOOL "" FORCE)
@@ -62,7 +62,7 @@ FetchContent_Declare(JoltPhysics
   SOURCE_SUBDIR Build)
 FetchContent_MakeAvailable(JoltPhysics)
 
-# Accept either the folder layout (src/, shaders/) or all files flat next to this file.
+
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
   set(MAIN_CPP ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
@@ -73,12 +73,12 @@ endif()
 add_executable(rt_renderer ${MAIN_CPP} ${CMAKE_CURRENT_SOURCE_DIR}/physics.cpp ${CMAKE_CURRENT_SOURCE_DIR}/audio.cpp)
 target_link_libraries(rt_renderer PRIVATE Vulkan::Vulkan glfw NRD NRI NRDIntegration Jolt meshoptimizer)
 if(WIN32)
-  target_link_libraries(rt_renderer PRIVATE ole32 winmm)
+  target_link_libraries(rt_renderer PRIVATE ole32 winmm gdi32)
 endif()
-# world.hpp / stb_image.h live in src/ (or next to this file in a flat layout)
+
 target_include_directories(rt_renderer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
 
-# ---- dlss stuff
+
 set(STREAMLINE_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/streamline-sdk-v2.14.16" CACHE PATH "NVIDIA Streamline SDK root")
 set(RTENGINE_DLSS_DEFAULT OFF)
 if(WIN32 AND EXISTS "${STREAMLINE_SDK_ROOT}/include/sl.h")
@@ -122,7 +122,7 @@ if(RTENGINE_ENABLE_DLSS)
   endforeach()
 endif()
 
-# ---- shaders -> SPIR-V (Vulkan 1.2 target; ray query needs SPIR-V >= 1.4)
+
 find_program(GLSLANG_VALIDATOR glslangValidator HINTS ENV VULKAN_SDK PATH_SUFFIXES bin Bin)
 find_program(GLSLC glslc HINTS ENV VULKAN_SDK PATH_SUFFIXES bin Bin)
 if(NOT GLSLANG_VALIDATOR AND NOT GLSLC)
@@ -153,7 +153,7 @@ endforeach()
 add_custom_target(shaders DEPENDS ${SPV_FILES})
 add_dependencies(rt_renderer shaders)
 
-# exe app finds shaders
+
 add_custom_command(TARGET rt_renderer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} $<TARGET_FILE_DIR:rt_renderer>/shaders)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
@@ -163,7 +163,7 @@ endif()
 add_custom_command(TARGET rt_renderer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SHADER_DIR}/common.glsl $<TARGET_FILE_DIR:rt_renderer>/shaders/common.glsl)
 
-# Ship the example script and assets next to the exe (the app also searches the current directory)
+
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/scene.scr)
   add_custom_command(TARGET rt_renderer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/scene.scr $<TARGET_FILE_DIR:rt_renderer>/scene.scr)

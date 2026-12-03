@@ -92,7 +92,7 @@ void main() {
         diffuse /= totalWeight;
         specular /= totalWeight;
     } else {
-        // best geometric match, not nearest by distance
+        
         diffuse  = imageLoad(nrdDIHalfOutput, bestPixel);
         specular = imageLoad(nrdDIHalfSpecOutput, bestPixel);
     }
