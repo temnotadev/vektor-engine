@@ -26,6 +26,7 @@
 #include "stb_image.h"
 #include "physics.hpp"
 #include "audio.hpp"
+#include "fbxloader.hpp"
 
 
 constexpr float kPi = 3.14159265359f;
@@ -91,7 +92,12 @@ inline size_t texTotalBytes() { return texLevelOffset(TEX_MIPS); }
 
 
 struct MTri { V3 p[3]; float uv[3][2]; };
-struct Mesh { std::string name; std::vector<MTri> tris; };
+struct Mesh {
+    std::string name;
+    std::vector<MTri> tris;
+    FBXModelData fbx;
+    bool hasFBX = false;
+};
 struct Object {
     std::string name; int mesh = 0;
     V3 pos{0, 0, 0}, rot{0, 0, 0}, size{1, 1, 1}, color{0.73f, 0.73f, 0.73f}, emit{0, 0, 0};
@@ -105,6 +111,7 @@ struct Object {
     float mass = 1.0f;
     float friction = 0.2f;
     float restitution = 0.0f;
+    double animationTime = 0.0;
 };
 struct Material {
     V3 color{1, 1, 1};
@@ -610,6 +617,21 @@ struct World {
             }
         }
     }
+    void updateAnimations(float dt) {
+        if (!(dt > 0.0f)) return;
+        bool changed = false;
+        for (Object& object : objects) {
+            if (object.mesh < 0 || object.mesh >= static_cast<int>(meshes.size())) continue;
+            const Mesh& mesh = meshes[static_cast<size_t>(object.mesh)];
+            if (!mesh.hasFBX || mesh.fbx.animations.empty()) continue;
+            const FBXAnimation& animation = mesh.fbx.animations.front();
+            if (!(animation.durationTicks > 0.0) || !(animation.ticksPerSecond > 0.0)) continue;
+            const double duration = animation.durationTicks / animation.ticksPerSecond;
+            object.animationTime = std::fmod(object.animationTime + dt, duration);
+            changed = true;
+        }
+        if (changed) dirty = true;
+    }
     void enablePlayerController() {
         playerController = true;
         playerGrounded = false;
@@ -782,20 +804,51 @@ inline void buildScene(const World& w, Scene& s) {
             ssr = material->ssr;
         }
         if (emissive) layer = -1;
-        for (const MTri& mt : m.tris) {
+        auto appendTriangle = [&](const V3 sourcePositions[3], const float sourceUV[3][2],
+                                  unsigned int materialIndex) {
             V3 q[3];
             float uv[3][2];
             for (int i = 0; i < 3; ++i) {
-                V3 sp{mt.p[i].x * o.size.x, mt.p[i].y * o.size.y, mt.p[i].z * o.size.z};
+                V3 sp{sourcePositions[i].x * o.size.x, sourcePositions[i].y * o.size.y,
+                      sourcePositions[i].z * o.size.z};
                 q[i] = rotateEuler(sp, o.rot) + o.pos;
-                uv[i][0] = mt.uv[i][0] * o.uvscale; uv[i][1] = mt.uv[i][1] * o.uvscale;
+                uv[i][0] = sourceUV[i][0] * o.uvscale;
+                uv[i][1] = sourceUV[i][1] * o.uvscale;
             }
             float worldArea = 0.5f * length(cross(q[1] - q[0], q[2] - q[0]));
             float uvArea = 0.5f * std::fabs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]));
             float footprint = worldArea > 1e-12f ? std::sqrt(uvArea / worldArea) : 0.0f;
-            s.addTri(q[0], q[1], q[2], albedo, emitOn ? o.emit : V3{0, 0, 0}, uv, layer, footprint,
+
+            V3 triangleAlbedo = albedo;
+            int triangleLayer = layer;
+            if (m.hasFBX && materialIndex < m.fbx.materials.size()) {
+                const FBXMaterial& fbxMaterial = m.fbx.materials[materialIndex];
+                triangleAlbedo = {triangleAlbedo.x * fbxMaterial.diffuseColor.x,
+                                  triangleAlbedo.y * fbxMaterial.diffuseColor.y,
+                                  triangleAlbedo.z * fbxMaterial.diffuseColor.z};
+                if (o.tex < 0 && (!material || material->tex < 0) &&
+                    fbxMaterial.textureLayer >= 0)
+                    triangleLayer = fbxMaterial.textureLayer;
+            }
+            s.addTri(q[0], q[1], q[2], triangleAlbedo, emitOn ? o.emit : V3{0, 0, 0},
+                     uv, triangleLayer, footprint,
                      o.texClamp ? 1u : 0u, o.texNearest ? 1u : 0u, normalLayer,
                      metallic, smoothness, reflectivity, ssr);
+        };
+        if (m.hasFBX) {
+            std::vector<FBXTrianglePose> pose;
+            if (evaluateFBXAnimation(m.fbx, o.animationTime, pose)) {
+                for (const FBXTrianglePose& triangle : pose) {
+                    V3 positions[3];
+                    for (int i = 0; i < 3; ++i)
+                        positions[i] = {triangle.positions[i].x, triangle.positions[i].y,
+                                        triangle.positions[i].z};
+                    appendTriangle(positions, triangle.uv, triangle.materialIndex);
+                }
+            }
+        } else {
+            for (const MTri& triangle : m.tris)
+                appendTriangle(triangle.p, triangle.uv, 0);
         }
     }
     for (const LightDef& d : w.lights) {
@@ -1199,15 +1252,69 @@ private:
             }
             w.dirty = true;
         } else if (c == "model") {
-            if (!need(t, 3, ln, "model <id> <file.obj> [raw]")) return;
+            if (!need(t, 3, ln, "model <id> <file.obj|file.fbx> [raw]")) return;
             bool raw = t.size() > 3 && t[3] == "raw";
             std::string path = w.resolve(t[2]);
+            std::string extension = std::filesystem::path(path).extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             std::string key = path + (raw ? "|raw" : "");
             auto it = w.modelByKey.find(key);
             if (it == w.modelByKey.end()) {
                 Mesh m; m.name = t[1];
                 std::string e;
-                if (!loadObj(path, !raw, m, e)) { err(ln, "model '" + t[2] + "': " + e); return; }
+                if (extension == ".fbx") {
+                    if (!loadFBXModel(path, !raw, m.fbx, e)) {
+                        err(ln, "model '" + t[2] + "': " + e);
+                        return;
+                    }
+                    m.hasFBX = true;
+                    for (FBXMaterial& material : m.fbx.materials) {
+                        if (material.diffuseTexturePath.empty()) continue;
+                        const std::string texturePath = w.resolve(material.diffuseTexturePath);
+                        auto textureIt = w.texByPath.find(texturePath);
+                        if (textureIt != w.texByPath.end()) {
+                            material.textureLayer = textureIt->second;
+                            continue;
+                        }
+                        if (w.texCount >= MAX_TEX_LAYERS) {
+                            std::fprintf(stderr, "model '%s': texture limit reached; skipping FBX material texture '%s'\n",
+                                         t[1].c_str(), texturePath.c_str());
+                            continue;
+                        }
+                        TexUpload upload;
+                        upload.layer = static_cast<uint32_t>(w.texCount);
+                        if (!loadTextureData(texturePath, upload.data)) {
+                            std::fprintf(stderr, "model '%s': cannot load FBX material texture '%s'\n",
+                                         t[1].c_str(), texturePath.c_str());
+                            continue;
+                        }
+                        material.textureLayer = w.texCount++;
+                        w.texByPath[texturePath] = material.textureLayer;
+                        w.pendingTex.push_back(std::move(upload));
+                    }
+
+                    std::vector<FBXTrianglePose> bindPose;
+                    if (!evaluateFBXAnimation(m.fbx, 0.0, bindPose)) {
+                        err(ln, "model '" + t[2] + "': could not evaluate FBX bind pose");
+                        return;
+                    }
+                    m.tris.reserve(bindPose.size());
+                    for (const FBXTrianglePose& source : bindPose) {
+                        MTri triangle{};
+                        for (int i = 0; i < 3; ++i) {
+                            triangle.p[i] = {source.positions[i].x, source.positions[i].y,
+                                             source.positions[i].z};
+                            triangle.uv[i][0] = source.uv[i][0];
+                            triangle.uv[i][1] = source.uv[i][1];
+                        }
+                        m.tris.push_back(triangle);
+                    }
+                } else if (extension != ".obj" || !loadObj(path, !raw, m, e)) {
+                    if (e.empty()) e = "expected an OBJ or FBX file";
+                    err(ln, "model '" + t[2] + "': " + e);
+                    return;
+                }
                 std::printf("model %s: %zu triangles\n", t[1].c_str(), m.tris.size());
                 w.modelByKey[key] = (int)w.meshes.size();
                 w.meshes.push_back(std::move(m));

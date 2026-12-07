@@ -4,7 +4,7 @@
 #include <cstdint>
 
 struct MeshData {
-    std::vector<float> vertices;      // pos(3) normal(3) uv(2)
+    std::vector<float> vertices;      
     std::vector<uint32_t> indices;
 };
 
@@ -82,12 +82,12 @@ inline MeshData makeSphere(int rings = 20, int sectors = 32) {
     return m;
 }
 
-// Cone along +Y: base circle at y = 0 (radius 0.5), apex at y = 1.
+
 inline MeshData makeCone(int segments = 28) {
     MeshData m;
     const float r = 0.5f;
     const float h = 1.0f;
-    // Side
+    
     for (int i = 0; i < segments; ++i) {
         float a0 = 6.2831853f * i / segments;
         float a1 = 6.2831853f * (i + 1) / segments;
@@ -107,7 +107,7 @@ inline MeshData makeCone(int segments = 28) {
         }
         m.indices.push_back(baseIndex); m.indices.push_back(baseIndex + 1); m.indices.push_back(baseIndex + 2);
     }
-    // Base cap
+    
     uint32_t center = (uint32_t)(m.vertices.size() / 8);
     m.vertices.insert(m.vertices.end(), {0,0,0, 0,-1,0, 0.5f,0.5f});
     for (int i = 0; i < segments; ++i) {
@@ -121,7 +121,7 @@ inline MeshData makeCone(int segments = 28) {
     return m;
 }
 
-// Cylinder along +Y: base circle at y = 0, top circle at y = 1, radius 0.5.
+
 inline MeshData makeCylinder(int segments = 20) {
     MeshData m;
     const float r = 0.5f;

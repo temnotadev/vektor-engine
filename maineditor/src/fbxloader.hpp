@@ -17,6 +17,7 @@ struct FBXMeshPart {
 struct FBXModelData {
     std::vector<FBXMaterialInfo> materials;
     std::vector<FBXMeshPart> parts;
+    bool hasAnimations = false;
 };
 
 bool loadFBX(const std::string& path, FBXModelData& out, std::string* error = nullptr);

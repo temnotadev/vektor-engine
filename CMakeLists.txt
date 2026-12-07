@@ -22,7 +22,19 @@ include(FetchContent)
 FetchContent_Declare(meshoptimizer GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git GIT_TAG v0.22)
 FetchContent_MakeAvailable(meshoptimizer)
 
-set(REBLUR_PERFORMANCE_MODE ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_FBX_IMPORTER ON CACHE BOOL "" FORCE)
+FetchContent_Declare(assimp
+  GIT_REPOSITORY https://github.com/assimp/assimp.git
+  GIT_TAG        v5.4.3
+)
+FetchContent_MakeAvailable(assimp)
+
+set(REBLUR_PERFORMANCE_MODE OFF CACHE BOOL "" FORCE)
 
 
 include(FetchContent)
@@ -70,8 +82,9 @@ elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
 else()
   message(FATAL_ERROR "main.cpp not found next to CMakeLists.txt or in src/")
 endif()
-add_executable(rt_renderer ${MAIN_CPP} ${CMAKE_CURRENT_SOURCE_DIR}/physics.cpp ${CMAKE_CURRENT_SOURCE_DIR}/audio.cpp)
-target_link_libraries(rt_renderer PRIVATE Vulkan::Vulkan glfw NRD NRI NRDIntegration Jolt meshoptimizer)
+add_executable(rt_renderer ${MAIN_CPP} ${CMAKE_CURRENT_SOURCE_DIR}/physics.cpp ${CMAKE_CURRENT_SOURCE_DIR}/audio.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/fbxloader.cpp)
+target_link_libraries(rt_renderer PRIVATE Vulkan::Vulkan glfw NRD NRI NRDIntegration Jolt meshoptimizer assimp::assimp)
 if(WIN32)
   target_link_libraries(rt_renderer PRIVATE ole32 winmm gdi32)
 endif()

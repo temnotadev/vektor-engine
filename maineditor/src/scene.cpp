@@ -173,6 +173,7 @@ std::string Scene::generateScript() const {
     if (playerController) {
         ss << "builtin player";
         if (!playerGravity) ss << " gravity off";
+        ss << " pos " << playerStartPos.x << " " << playerStartPos.y << " " << playerStartPos.z;
         ss << "\n\n";
     }
 
@@ -240,6 +241,8 @@ std::string Scene::generateScript() const {
                 break;
         }
     }
+    for (const auto& command : uiCommands) ss << command << "\n";
+    if (!uiCommands.empty()) ss << "\n";
     for (const auto& global : scriptGlobals) ss << global << "\n";
     if (!scriptGlobals.empty()) ss << "\n";
     for (const auto& event : scriptEvents) {
@@ -253,10 +256,11 @@ std::string Scene::generateScript() const {
 }
 
 void Scene::loadScript(const std::string& text) {
-    objects.clear(); lights.clear(); sounds.clear(); scriptEvents.clear(); scriptGlobals.clear(); scriptVariables.clear();
+    objects.clear(); lights.clear(); sounds.clear(); scriptEvents.clear(); scriptGlobals.clear(); uiCommands.clear(); scriptVariables.clear();
     textures.clear(); materials.clear(); models.clear();
     playerController = false;
     playerGravity = true;
+    playerStartPos = {0, 2.5f, 8.5f};
     if (audio) {
         audio->stopAll();
         audio->unloadAll();
@@ -267,7 +271,7 @@ void Scene::loadScript(const std::string& text) {
     ScriptEvent* activeEvent = nullptr;
     bool insideEvent = false;
     while (std::getline(stream, raw)) {
-        // Strip `#` / `//` comments only at start-of-line or after whitespace
+        
         size_t cpos = std::string::npos;
         for (size_t i = 0; i < raw.size(); ++i) {
             if (i == 0 || raw[i-1] == ' ' || raw[i-1] == '\t') {
@@ -304,6 +308,8 @@ void Scene::loadScript(const std::string& text) {
             if (first != std::string::npos && activeEvent)
                 activeEvent->commands.push_back(raw.substr(first));
             continue;
+        } else if (cmd == "ui") {
+            uiCommands.push_back(raw);
         } else if (cmd == "var") {
             std::string name, value;
             if (ls >> name >> value && !name.empty() && name[0] == '$') {
@@ -430,6 +436,8 @@ void Scene::loadScript(const std::string& text) {
                     if (option == "gravity") {
                         std::string setting;
                         if (ls >> setting) playerGravity = setting != "off";
+                    } else if (option == "pos") {
+                        ls >> playerStartPos.x >> playerStartPos.y >> playerStartPos.z;
                     }
                 }
             }
@@ -441,7 +449,7 @@ void Scene::loadScript(const std::string& text) {
             if (typeTok == "cube" || typeTok == "sphere" || typeTok == "quad") {
                 o.type = objTypeFromName(typeTok);
             } else {
-                o.type = ObjType::Cube;   // default; unused when modelId set
+                o.type = ObjType::Cube;   
                 o.modelId = typeTok;
             }
 
@@ -466,8 +474,8 @@ void Scene::loadScript(const std::string& text) {
                     std::string materialId;
                     if (ls >> materialId) o.materialId = (materialId == "none") ? "" : materialId;
                 }
-                // Legacy form: "tex <id>" - promote the texture to a material so old
-                // scenes keep their look when re-saved with the material system.
+                
+                
                 else if (key == "tex") {
                     std::string textureId;
                     if (ls >> textureId) {
@@ -552,7 +560,7 @@ void Scene::loadScript(const std::string& text) {
                         light.intensity = std::max(0.0f, std::strtof(setting.c_str(), nullptr));
                 }
             } else if (target == "material") {
-                // set material <id> <property> <value>
+                
                 Material& material = materials[property];
                 material.name = property;
                 if (setting == "texture" || setting == "normal") {

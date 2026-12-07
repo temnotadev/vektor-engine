@@ -25,14 +25,14 @@ inline ObjType objTypeFromName(const std::string& s) {
     return ObjType::Cube;
 }
 
-// Mirrors the engine's Material in world.hpp:
-//   material <id> [color r g b] [texture id|none] [normal id|none]
-//                 [metallic v] [smoothness v] [reflectivity v] [ssr on|off]
+
+
+
 struct Material {
-    std::string name;            // registry id
+    std::string name;            
     Vec3  color{1, 1, 1};
-    std::string texId;           // albedo texture registry id
-    std::string normalTexId;     // normal map texture registry id
+    std::string texId;           
+    std::string normalTexId;     
     float metallic = 0.0f;
     float smoothness = 0.5f;
     float reflectivity = 0.0f;
@@ -45,8 +45,8 @@ struct SceneObject {
     bool        collisionOnly = false;
     bool        physicsEnabled = false;
     bool        physicsDynamic = false;
-    std::string modelId;     // if non-empty, uses model mesh instead of primitive
-    std::string materialId;  // material registry id (see Material)
+    std::string modelId;     
+    std::string materialId;  
     std::vector<std::string> materialTexIds;
     TextureWrapMode textureWrap = TextureWrapMode::Repeat;
     TextureFilterMode textureFilter = TextureFilterMode::Linear;
@@ -66,7 +66,7 @@ struct Light {
     Vec3  pos{0, 2, 0};
     Vec3  dir{0, -1, 0};
     Vec3  color{1, 1, 1};
-    float intensity = 1.0f;   // brightness multiplier applied to color
+    float intensity = 1.0f;   
     float range    = 10.0f;
     float outerDeg = 45.0f;
     float innerDeg = 20.0f;
@@ -78,9 +78,9 @@ struct ModelEntry {
     bool raw = false;
 };
 
-// A placed sound source. The editor treats sounds as scene objects: they have
-// a name, a position, and playback settings. The generated Scribe line is:
-//   sound <name> <file> [pos x y z] [volume v] [pan p] [range r] [loop] [autoplay]
+
+
+
 struct SoundObject {
     std::string name;
     std::string path;
@@ -105,14 +105,16 @@ struct Scene {
     std::vector<SoundObject> sounds;
     std::vector<ScriptEvent> scriptEvents;
     std::vector<std::string> scriptGlobals;
+    std::vector<std::string> uiCommands;
     std::unordered_map<std::string, float> scriptVariables;
-    std::unordered_map<std::string, std::string> textures; // id -> path
-    std::map<std::string, Material> materials;             // id -> material
-    std::unordered_map<std::string, ModelEntry>  models;   // id -> path + raw
+    std::unordered_map<std::string, std::string> textures; 
+    std::map<std::string, Material> materials;             
+    std::unordered_map<std::string, ModelEntry>  models;   
     bool playerController = false;
     bool playerGravity = true;
+    Vec3 playerStartPos{0, 2.5f, 8.5f};
 
-    // Set by the editor so script play/pause commands can preview audio.
+    
     AudioSystem* audio = nullptr;
 
     std::string makeUniqueName(const std::string& prefix) const;
@@ -137,8 +139,8 @@ struct Scene {
 
 inline Mat4 modelMatrix(const SceneObject& o) {
     const float d2r = 3.14159265f / 180.0f;
-    // Match the engine's rotateEuler order (X, then Y, then Z) so the editor
-    // preview places rotated/scaled objects exactly where the playtest does.
+    
+    
     return Mat4::translate(o.pos)
          * Mat4::rotateZ(o.rot.z*d2r) * Mat4::rotateY(o.rot.y*d2r) * Mat4::rotateX(o.rot.x*d2r)
          * Mat4::scale(o.size);

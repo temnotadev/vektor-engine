@@ -120,7 +120,6 @@ void main() {
         col += uLightColor[i] * spec * specStrength;
     }
 
-    // Subtle environment sheen so smoothness/reflectivity are visible even without lights.
     float fresnel = pow(1.0 - max(dot(N, V), 0.0), 5.0);
     col += vec3(fresnel * (0.04 + uReflectivity) * (0.35 + 0.65 * uSmoothness) * 0.6);
 
@@ -286,6 +285,7 @@ bool Renderer::loadModelFBX(const std::string& id, const std::string& path) {
     if (boundsMin.x > boundsMax.x) { boundsMin = Vec3(-0.5f, -0.5f, -0.5f); boundsMax = Vec3(0.5f, 0.5f, 0.5f); }
     fbxMeshes_[id] = std::move(parts);
     fbxMaterials_[id] = std::move(data.materials);
+    if (data.hasAnimations) fbxHasAnimations_[id] = true;
     meshBounds_[id] = {boundsMin, boundsMax};
     return true;
 }
@@ -306,12 +306,13 @@ void Renderer::deleteFBXModel(const std::string& id) {
         fbxMeshes_.erase(it);
     }
     fbxMaterials_.erase(id);
+    fbxHasAnimations_.erase(id);
     meshBounds_.erase(id);
 }
 
 bool Renderer::loadTextureFile(const std::string& id, const std::string& path) {
     Texture t;
-    if (!::loadTextureFile(path, t)) {           // <-- :: forces the free function
+    if (!::loadTextureFile(path, t)) {           
         std::fprintf(stderr, "[texture] failed: %s\n", path.c_str());
         return false;
     }
@@ -391,6 +392,7 @@ void Renderer::shutdown() {
     }
     fbxMeshes_.clear();
     fbxMaterials_.clear();
+    fbxHasAnimations_.clear();
     for (auto& [k, t] : textures_) if (t.id) glDeleteTextures(1, &t.id);
     textures_.clear();
     glDeleteVertexArrays(1, &vaoLine_); glDeleteBuffers(1, &vboLine_);
@@ -626,13 +628,13 @@ void Renderer::drawWireSphere(const Vec3& center, float radius, const Vec3& colo
         float a1 = 6.2831853f * (i+1) / segs;
         float c0 = std::cos(a0), s0 = std::sin(a0);
         float c1 = std::cos(a1), s1 = std::sin(a1);
-        // XZ
+        
         v.insert(v.end(), {center.x+radius*c0, center.y, center.z+radius*s0, 0,1,0, 0,0});
         v.insert(v.end(), {center.x+radius*c1, center.y, center.z+radius*s1, 0,1,0, 0,0});
-        // XY
+        
         v.insert(v.end(), {center.x+radius*c0, center.y+radius*s0, center.z, 0,1,0, 0,0});
         v.insert(v.end(), {center.x+radius*c1, center.y+radius*s1, center.z, 0,1,0, 0,0});
-        // YZ
+        
         v.insert(v.end(), {center.x, center.y+radius*c0, center.z+radius*s0, 0,1,0, 0,0});
         v.insert(v.end(), {center.x, center.y+radius*c1, center.z+radius*s1, 0,1,0, 0,0});
     }

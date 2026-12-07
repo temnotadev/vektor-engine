@@ -65,6 +65,7 @@ bool loadFBX(const std::string& path, FBXModelData& out, std::string* error) {
     }
 
     FBXModelData loaded;
+    loaded.hasAnimations = scene->HasAnimations();
     const std::filesystem::path modelDirectory = std::filesystem::path(path).parent_path();
     loaded.materials.reserve(scene->mNumMaterials);
     for (unsigned int i = 0; i < scene->mNumMaterials; ++i) {
@@ -104,7 +105,7 @@ bool loadFBX(const std::string& path, FBXModelData& out, std::string* error) {
             maxPoint.z = std::max(maxPoint.z, part.mesh.vertices[i + 2]);
         }
     }
-    // Match the engine's model fitting: center on X/Z, bottom on the pivot.
+    
     const aiVector3D center((minPoint.x + maxPoint.x) * 0.5f,
                             minPoint.y,
                             (minPoint.z + maxPoint.z) * 0.5f);

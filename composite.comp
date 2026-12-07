@@ -18,12 +18,13 @@ struct UiElementGpu {
     vec4 color;
     uvec4 meta;
     uint chars[64];
+    uint advances[64];
 };
 const uint UI_FONT_FIRST_CHAR = 32u;
 const uint UI_FONT_GLYPH_COUNT = 95u;
-const uint UI_FONT_WIDTH = 24u;
-const uint UI_FONT_HEIGHT = 32u;
-const uint UI_FONT_WORDS_PER_ROW = 3u;
+const uint UI_FONT_WIDTH = 48u;
+const uint UI_FONT_HEIGHT = 48u;
+const uint UI_FONT_WORDS_PER_ROW = 12u;
 layout(set = 0, binding = 50, std430) readonly buffer UiBuffer {
     uint uiCount;
     uint uiFontEnabled;
@@ -32,6 +33,10 @@ layout(set = 0, binding = 50, std430) readonly buffer UiBuffer {
     UiElementGpu uiElements[64];
     uint fontAtlas[UI_FONT_GLYPH_COUNT * UI_FONT_HEIGHT * UI_FONT_WORDS_PER_ROW];
 };
+uint uiFontCoverage(uint glyph, uint x, uint y) {
+    uint wordIndex = (glyph * UI_FONT_HEIGHT + y) * UI_FONT_WORDS_PER_ROW + x / 4u;
+    return (fontAtlas[wordIndex] >> ((x % 4u) * 8u)) & 0xFFu;
+}
 uint uiGlyphRow(uint ch, int row) {
     if (ch >= 97u && ch <= 122u) ch -= 32u;
     switch (ch) {
@@ -226,22 +231,35 @@ void main() {
         if (uiFontEnabled != 0u) {
             float fontScale = textHeightPx / float(UI_FONT_HEIGHT);
             vec2 local = (screenPx - textLo) / fontScale;
-            int column = int(floor(local.x));
-            int row = int(floor(local.y));
-            if (column < 0 || row < 0 || row >= int(UI_FONT_HEIGHT)) continue;
-            uint charIndex = uint(column) / UI_FONT_WIDTH;
-            uint glyphColumn = uint(column) % UI_FONT_WIDTH;
+            if (local.y < 0.0 || local.y >= float(UI_FONT_HEIGHT)) continue;
+            uint charIndex = 0u;
+            float glyphPen = 0.0;
+            for (; charIndex < uiElements[i].meta.z; ++charIndex) {
+                float advance = float(max(uiElements[i].advances[charIndex], 1u));
+                if (local.x < glyphPen + advance) break;
+                glyphPen += advance;
+            }
             if (charIndex >= uiElements[i].meta.z) continue;
             uint character = uiElements[i].chars[charIndex];
             uint glyph = character >= UI_FONT_FIRST_CHAR &&
                          character < UI_FONT_FIRST_CHAR + UI_FONT_GLYPH_COUNT
                 ? character - UI_FONT_FIRST_CHAR
                 : 63u - UI_FONT_FIRST_CHAR;
-            uint rowOffset = (glyph * UI_FONT_HEIGHT + uint(row)) * UI_FONT_WORDS_PER_ROW;
-            uint packed = fontAtlas[rowOffset + glyphColumn / 8u];
-            uint coverage = (packed >> ((glyphColumn % 8u) * 4u)) & 0xFu;
-            if (coverage != 0u)
-                color = mix(color, elementColor.rgb, elementColor.a * float(coverage) / 15.0);
+            vec2 glyphLocal = vec2(local.x - glyphPen, local.y);
+            float footprint = max(1.0, 1.0 / fontScale);
+            float coverage = 0.0;
+            for (int sy = 0; sy < 4; ++sy) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    vec2 offset = (vec2(float(sx), float(sy)) - 1.5) * (footprint / 4.0);
+                    ivec2 samplePx = ivec2(floor(glyphLocal + offset));
+                    if (samplePx.x >= 0 && samplePx.x < int(UI_FONT_WIDTH) &&
+                        samplePx.y >= 0 && samplePx.y < int(UI_FONT_HEIGHT)) {
+                        coverage += float(uiFontCoverage(glyph, uint(samplePx.x), uint(samplePx.y))) / 4080.0;
+                    }
+                }
+            }
+            if (coverage > 0.0)
+                color = mix(color, elementColor.rgb, elementColor.a * coverage);
         } else {
             float cellSize = max(textHeightPx / 7.0, 1.0);
             vec2 local = (screenPx - textLo) / cellSize;

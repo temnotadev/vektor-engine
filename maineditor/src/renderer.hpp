@@ -20,7 +20,7 @@ struct FBXGPUMeshPart {
     unsigned int materialIndex = 0;
 };
 
-// PBR-ish parameters passed to the preview shader.
+
 struct MaterialParams {
     std::string texId;
     std::string normalTexId;
@@ -49,6 +49,7 @@ public:
 
     bool hasMesh(const std::string& id) const { return meshes_.count(id) > 0; }
     bool hasFBXModel(const std::string& id) const { return fbxMeshes_.count(id) > 0; }
+    bool hasFBXAnimation(const std::string& id) const { return fbxHasAnimations_.count(id) > 0; }
     bool meshBounds(const std::string& id, Vec3& mn, Vec3& mx) const;
     const std::vector<FBXMaterialInfo>* fbxMaterials(const std::string& id) const;
     bool hasTexture(const std::string& id) const { return textures_.count(id) > 0; }
@@ -79,6 +80,7 @@ private:
     std::unordered_map<std::string, Texture> textures_;
     std::unordered_map<std::string, std::vector<FBXGPUMeshPart>> fbxMeshes_;
     std::unordered_map<std::string, std::vector<FBXMaterialInfo>> fbxMaterials_;
+    std::unordered_map<std::string, bool> fbxHasAnimations_;
 
     GLuint vaoLine_ = 0, vboLine_ = 0;
     GLuint vaoGrid_ = 0, vboGrid_ = 0; GLuint gridVerts_ = 0;

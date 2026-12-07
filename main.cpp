@@ -77,13 +77,14 @@ struct UiGpuElement {
     float color[4];
     uint32_t meta[4];
     uint32_t chars[MAX_UI_TEXT_CHARS];
+    uint32_t advances[MAX_UI_TEXT_CHARS];
 };
-static_assert(sizeof(UiGpuElement) == 304, "UiGpuElement must match the std430 UiElementGpu struct");
+static_assert(sizeof(UiGpuElement) == 560, "UiGpuElement must match the std430 UiElementGpu struct");
 constexpr uint32_t UI_FONT_FIRST_CHAR = 32;
 constexpr uint32_t UI_FONT_GLYPH_COUNT = 95;
-constexpr uint32_t UI_FONT_WIDTH = 24;
-constexpr uint32_t UI_FONT_HEIGHT = 32;
-constexpr uint32_t UI_FONT_WORDS_PER_ROW = (UI_FONT_WIDTH + 7) / 8;
+constexpr uint32_t UI_FONT_WIDTH = 48;
+constexpr uint32_t UI_FONT_HEIGHT = 48;
+constexpr uint32_t UI_FONT_WORDS_PER_ROW = (UI_FONT_WIDTH + 3) / 4;
 constexpr uint32_t UI_FONT_ATLAS_WORDS = UI_FONT_GLYPH_COUNT * UI_FONT_HEIGHT * UI_FONT_WORDS_PER_ROW;
 struct UiGpuBuffer {
     uint32_t count;
@@ -100,6 +101,7 @@ struct UiGpuFrameData {
 static_assert(offsetof(UiGpuFrameData, elements) == offsetof(UiGpuBuffer, elements),
               "UiGpuFrameData must match the GPU UiBuffer header");
 static uint32_t g_uiFontAtlas[UI_FONT_ATLAS_WORDS];
+static uint32_t g_uiFontAdvances[UI_FONT_GLYPH_COUNT];
 static bool g_uiFontAtlasReady = false;
 
 static bool buildUiFontAtlas() {
@@ -129,7 +131,7 @@ static bool buildUiFontAtlas() {
         return false;
     }
 
-    HFONT font = CreateFontA(-26, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    HFONT font = CreateFontA(-38, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                              DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
     if (!font) {
@@ -183,8 +185,8 @@ static bool buildUiFontAtlas() {
             std::fill(std::begin(g_uiFontAtlas), std::end(g_uiFontAtlas), 0u);
             return false;
         }
-        int textX = std::max(0, (static_cast<int>(UI_FONT_WIDTH) - static_cast<int>(extent.cx)) / 2);
-        if (!TextOutA(dc, textX, top, &character, 1)) {
+        g_uiFontAdvances[glyph] = static_cast<uint32_t>(std::max(1L, extent.cx));
+        if (!TextOutA(dc, 0, top, &character, 1)) {
             std::fprintf(stderr, "Segoe UI font unavailable: failed to rasterize ASCII glyph %u (%lu); using built-in font\n",
                          UI_FONT_FIRST_CHAR + glyph, GetLastError());
             SelectObject(dc, previousFont);
@@ -200,9 +202,8 @@ static bool buildUiFontAtlas() {
             for (uint32_t x = 0; x < UI_FONT_WIDTH; ++x) {
                 uint32_t pixel = bitmapPixels[y * UI_FONT_WIDTH + x];
                 uint32_t coverage = std::max(std::max((pixel >> 16) & 0xffu, (pixel >> 8) & 0xffu), pixel & 0xffu);
-                uint32_t packed = (coverage * 15u + 127u) / 255u;
-                uint32_t wordIndex = (glyph * UI_FONT_HEIGHT + y) * UI_FONT_WORDS_PER_ROW + x / 8;
-                g_uiFontAtlas[wordIndex] |= packed << ((x % 8) * 4);
+                uint32_t wordIndex = (glyph * UI_FONT_HEIGHT + y) * UI_FONT_WORDS_PER_ROW + x / 4;
+                g_uiFontAtlas[wordIndex] |= coverage << ((x % 4) * 8);
             }
         }
     }
@@ -1629,15 +1630,22 @@ for (auto& nd : bvhNodes)
                 textLength = std::strlen(stats);
             }
             target.meta[2] = static_cast<uint32_t>(std::min<size_t>(textLength, MAX_UI_TEXT_CHARS));
+            float textAdvance = 0.0f;
             for (uint32_t c = 0; c < target.meta[2]; ++c) {
                 target.chars[c] = static_cast<unsigned char>(text[c]);
+                uint32_t glyph = target.chars[c] >= UI_FONT_FIRST_CHAR &&
+                                 target.chars[c] < UI_FONT_FIRST_CHAR + UI_FONT_GLYPH_COUNT
+                    ? target.chars[c] - UI_FONT_FIRST_CHAR
+                    : static_cast<uint32_t>('?' - UI_FONT_FIRST_CHAR);
+                target.advances[c] = g_uiFontAtlasReady ? g_uiFontAdvances[glyph] : 6u;
+                textAdvance += static_cast<float>(target.advances[c]);
             }
             if (source.type != UiElementType::Panel) {
-                float glyphWidthRatio = g_uiFontAtlasReady
-                    ? static_cast<float>(UI_FONT_WIDTH) / UI_FONT_HEIGHT
-                    : 6.0f / 7.0f;
-                target.rect[3] = source.height * glyphWidthRatio *
-                                 static_cast<float>(target.meta[2]) * float(renderH) / float(renderW);
+                float textWidthInFontUnits = g_uiFontAtlasReady
+                    ? textAdvance / static_cast<float>(UI_FONT_HEIGHT)
+                    : 6.0f / 7.0f * static_cast<float>(target.meta[2]);
+                target.rect[3] = source.height * textWidthInFontUnits *
+                                 float(renderH) / float(renderW);
             }
         }
         const size_t uiFrameDataSize = offsetof(UiGpuFrameData, elements) +
@@ -1656,6 +1664,7 @@ for (auto& nd : bvhNodes)
             world.audio.setPan(s.name, pan);
         }
         world.updatePhysics(dt);
+        world.updateAnimations(dt);
         if (world.camChanged) {                          
             cam.pos = world.camPos;
             cam.yaw = world.camYaw * kPi / 180.0f;

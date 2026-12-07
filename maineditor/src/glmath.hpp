@@ -32,7 +32,7 @@ struct Vec4 {
     Vec4(float x_, float y_, float z_, float w_) : x(x_), y(y_), z(z_), w(w_) {}
 };
 
-// Column-major 4x4
+
 struct Mat4 {
     float m[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 

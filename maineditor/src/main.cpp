@@ -1,4 +1,4 @@
-﻿#include "gl.hpp"
+#include "gl.hpp"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
@@ -12,12 +12,16 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <string>
 #include <system_error>
 #include <vector>
 #include <iostream>
 #include <cctype>
+#include <iterator>
 #include <unordered_map>
 
 #ifdef _WIN32
@@ -37,7 +41,7 @@
 #include "texture.hpp"
 #include "stb_image.h"
 
-// Icons loaded once at startup and shared by every panel that draws them.
+
 struct EditorIcons {
     GLuint logo = 0;
     GLuint play = 0;
@@ -55,8 +59,8 @@ struct EditorIcons {
 };
 static EditorIcons gIcons;
 
-// Fonts are created before the first frame. Semibold is used for panel and
-// section titles, mono for the Scribe script editor.
+
+
 static ImFont* gFontBody = nullptr;
 static ImFont* gFontSemibold = nullptr;
 static ImFont* gFontMono = nullptr;
@@ -77,8 +81,8 @@ bool LoadUIAsset(const std::string& filename, GLuint& outTex) {
     return false;
 }
 
-// Cached preview textures for images in the asset browser. Missing or huge
-// files resolve to 0 so the caller falls back to the file-type glyph.
+
+
 struct AssetThumbnail {
     GLuint tex = 0;
     int width = 0;
@@ -174,7 +178,7 @@ std::string OpenFileDialog(const char* filter) {
     return "";
 }
 
-// Native folder picker used by the startup project dialog.
+
 static std::string BrowseForFolderDialog(const char* title) {
 #ifdef _WIN32
     BROWSEINFOA bi = {};
@@ -296,7 +300,7 @@ enum class GizmoAxis { None = -1, X = 0, Y = 1, Z = 2, Center = 3 };
 struct GizmoDrag {
     bool      active = false;
     GizmoMode mode = GizmoMode::Move;
-    int       axis = -1;              // 0..2 axis, 3 center
+    int       axis = -1;              
     Vec3      startPos{0,0,0};
     Vec3      startSize{1,1,1};
     Vec3      planePoint{0,0,0};
@@ -305,10 +309,15 @@ struct GizmoDrag {
     Vec3      startHit{0,0,0};
     float     startAxisParam = 0.0f;
     ImVec2    startMouse{0,0};
-    Vec3      gizmoRot{0,0,0};         // local orientation for the scale gizmo
+    ImVec2    axisScreenDir{0,0};
+    float     axisWorldPerPixel = 0.0f;
+    bool      startHitValid = false;
+    Vec3      gizmoRot{0,0,0};         
     bool      isLight = false;
     bool      isSound = false;
 };
+
+enum class ClipboardKind { None, Object, Light, Sound };
 
 struct Editor {
     Scene      scene;
@@ -327,9 +336,83 @@ struct Editor {
 
     std::string scriptText;
     bool        scriptRegen = false;
+    std::vector<std::string> undoHistory;
+    std::vector<std::string> redoHistory;
+    std::string historySnapshot;
+    bool historyInteractionActive = false;
+    ClipboardKind clipboardKind = ClipboardKind::None;
+    SceneObject clipboardObject;
+    Light clipboardLight;
+    SoundObject clipboardSound;
+    int clipboardPasteCount = 0;
 
     void regenerate() { scriptText = scene.generateScript(); scriptRegen = true; }
-    // Helper to spawn objects directly in front of the camera
+
+    void resetHistory() {
+        undoHistory.clear();
+        redoHistory.clear();
+        historySnapshot = scene.generateScript();
+        historyInteractionActive = false;
+    }
+
+    void commitHistory() {
+        const std::string current = scene.generateScript();
+        if (current == historySnapshot) return;
+        undoHistory.push_back(historySnapshot);
+        if (undoHistory.size() > 128) undoHistory.erase(undoHistory.begin());
+        redoHistory.clear();
+        historySnapshot = current;
+    }
+
+    void updateHistory(bool interactionActive, bool recordChanges) {
+        const std::string current = scene.generateScript();
+        if (!interactionActive && !historyInteractionActive && !recordChanges) {
+            historySnapshot = current;
+            return;
+        }
+        if (interactionActive) {
+            historyInteractionActive = true;
+            return;
+        }
+        if (historyInteractionActive) {
+            historyInteractionActive = false;
+            commitHistory();
+            return;
+        }
+        if (recordChanges) commitHistory();
+    }
+
+    void restoreHistory(const std::string& snapshot) {
+        scene.loadScript(snapshot);
+        renderer.reloadAssets(scene.models, scene.textures);
+        selectedObj = -1;
+        selectedLight = -1;
+        selectedSound = -1;
+        selectedMaterialId.clear();
+        gizmoDrag.active = false;
+        hoverAxis = -1;
+        scriptText = snapshot;
+        scriptRegen = true;
+        historySnapshot = snapshot;
+        historyInteractionActive = false;
+    }
+
+    void undo() {
+        if (undoHistory.empty()) return;
+        redoHistory.push_back(scene.generateScript());
+        const std::string snapshot = undoHistory.back();
+        undoHistory.pop_back();
+        restoreHistory(snapshot);
+    }
+
+    void redo() {
+        if (redoHistory.empty()) return;
+        undoHistory.push_back(scene.generateScript());
+        const std::string snapshot = redoHistory.back();
+        redoHistory.pop_back();
+        restoreHistory(snapshot);
+    }
+    
     void spawnAtCenter(PlaceMode mode) {
         Vec3 fwd = camera.forward();
         Vec3 spawnPos = camera.pos + fwd * 10.0f;
@@ -386,7 +469,7 @@ static std::string MakeUniqueMaterialId(const Scene& scene, const std::string& r
     return id;
 }
 
-// Combo over the scene's declared textures. Returns true when the selection changed.
+
 static bool MaterialTextureCombo(const char* label, std::string& textureId, const Scene& scene) {
     bool changed = false;
     const char* preview = textureId.empty() ? "<none>" : textureId.c_str();
@@ -406,7 +489,7 @@ static bool MaterialTextureCombo(const char* label, std::string& textureId, cons
     return changed;
 }
 
-// Opens the file picker, registers the image, and assigns it to `textureId`.
+
 static bool ImportMaterialTexture(Scene& scene, Renderer& renderer, std::string& textureId,
                                   const std::string& suggestedName) {
     const std::string path =
@@ -422,7 +505,7 @@ static bool ImportMaterialTexture(Scene& scene, Renderer& renderer, std::string&
     return true;
 }
 
-// Inline material inspector. Returns true when anything changed.
+
 static bool DrawMaterialEditor(Editor& ed, Material& material, const std::string& id) {
     bool changed = false;
 
@@ -474,11 +557,11 @@ static bool DrawMaterialEditor(Editor& ed, Material& material, const std::string
     return changed;
 }
 
-// Half-size (pixels) of the screen-space light marker icon. Shared by the
-// drawing and picking code so the clickable area always matches the icon.
+
+
 static constexpr float kLightGizmoIconHalf = 30.0f;
 
-// Euler rotation matching the engine's rotateEuler (X, then Y, then Z).
+
 static Vec3 rotateEulerDeg(const Vec3& p, const Vec3& deg) {
     const float d2r = 3.14159265f / 180.0f;
     const float rx = deg.x * d2r, ry = deg.y * d2r, rz = deg.z * d2r;
@@ -505,7 +588,7 @@ static Vec3 gizmoAxisColor(int axis) {
     return Vec3(0.28f, 0.56f, 0.98f);
 }
 
-// Rotation that maps the mesh +Y axis onto dir.
+
 static Mat4 alignYTo(const Vec3& dirIn) {
     Vec3 y = normalize(dirIn);
     if (length(y) < 1e-6f) y = Vec3(0, 1, 0);
@@ -559,7 +642,7 @@ static bool rayPlanePoint(const Ray& r, const Vec3& planePoint, const Vec3& plan
     return true;
 }
 
-// Returns axis 0..2, 3 for the center handle, or -1.
+
 static int pickGizmoAxis(const ImVec2& mouse, const Vec3& origin, GizmoMode mode,
                          const Camera& camera, const Mat4& view, const Mat4& proj,
                          int vpW, int vpH, const Vec3& rotation = Vec3(0, 0, 0)) {
@@ -620,7 +703,7 @@ static void drawGizmo(Renderer& renderer, const Vec3& origin, GizmoMode mode,
         }
     }
 
-    // Center handle (free move / uniform scale)
+    
     const bool centerHot = (hoverAxis == (int)GizmoAxis::Center ||
                             dragAxis == (int)GizmoAxis::Center);
     const float centerSize = std::max(wpp * 4.5f, len * 0.075f);
@@ -629,7 +712,7 @@ static void drawGizmo(Renderer& renderer, const Vec3& origin, GizmoMode mode,
     renderer.setDepthTest(true);
 }
 
-// Local-space bounds of the mesh an object renders with.
+
 static void objectLocalBounds(const Renderer& renderer, const SceneObject& o, Vec3& mn, Vec3& mx) {
     std::string meshId = "cube";
     if (!o.collisionOnly) {
@@ -643,7 +726,7 @@ static void objectLocalBounds(const Renderer& renderer, const SceneObject& o, Ve
     }
 }
 
-// World-space AABB of an object (accounts for rotation, size and mesh pivot).
+
 static void objectWorldAABB(const Renderer& renderer, const SceneObject& o, Vec3& mn, Vec3& mx) {
     const Mat4 model = modelMatrix(o);
     Vec3 localMin, localMax;
@@ -660,7 +743,7 @@ static void objectWorldAABB(const Renderer& renderer, const SceneObject& o, Vec3
     }
 }
 
-// Draws the object bounds as an oriented box matching its rotation and pivot.
+
 static void drawObjectOutline(Renderer& renderer, const SceneObject& o, const Vec3& color) {
     const Mat4 model = modelMatrix(o);
     Vec3 localMin, localMax;
@@ -905,9 +988,9 @@ static bool TitleBarButton(const char* id, float w, float h, bool closeStyle) {
     return pressed;
 }
 
-// Draws the custom window title bar. `drawMenus` is called inside the menu bar
-// so callers can inject their own File/View menus; `showPerf` adds the simulate
-// button and the FPS readout next to the window controls.
+
+
+
 template <typename MenuFn>
 static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& projectName,
                             bool showPerf, MenuFn&& drawMenus) {
@@ -1097,7 +1180,7 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
     ImGui::PopStyleVar(3);
 }
 
-// Custom resize grip for the undecorated main window (5px border).
+
 static void HandleWindowBorderResize(GLFWwindow* win) {
     static bool active = false;
     static int activeEdge = 0;
@@ -1277,8 +1360,8 @@ static bool ComponentHeader(const char* label, bool* open, int glyph, GLuint ico
     return *open;
 }
 
-// Button with an optional leading image, used for the primary actions
-// (New Material, Add, Apply...) so the panels feel consistent.
+
+
 static bool IconTextButton(const char* id, GLuint icon, const char* label, ImVec2 size,
                            bool accent = false) {
     ImGui::PushID(id);
@@ -1350,7 +1433,7 @@ static void DrawSpeakerIcon(ImDrawList* dl, ImVec2 c, float size, ImU32 col) {
                        ImVec2(c.x + s * 0.30f, c.y + s * 0.60f), col, 1.4f);
 }
 
-// Laura-style XYZ field row: colored letter block + value box.
+
 static bool DrawVector3Row(const char* label, float* v, float speed, const char* fmt) {
     bool changed = false;
     ImGui::PushID(label);
@@ -1396,7 +1479,7 @@ static bool DrawVector3Row(const char* label, float* v, float speed, const char*
     return changed;
 }
 
-// Small flat button used for the in-viewport gizmo mode switch.
+
 static bool ViewportModeButton(const char* id, GLuint icon, const char* label, bool active) {
     ImGui::PushID(id);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1536,9 +1619,10 @@ static void ImportSoundDialog(Editor& ed) {
     if (!path.empty()) RegisterSoundFile(ed, path);
 }
 
-static std::string ObjectKindLabel(const SceneObject& o) {
+static std::string ObjectKindLabel(const SceneObject& o, const Renderer& renderer) {
     if (o.collisionOnly) return "collider";
-    if (!o.modelId.empty()) return o.modelId;
+    if (!o.modelId.empty())
+        return o.modelId + (renderer.hasFBXAnimation(o.modelId) ? " (Anim)" : "");
     return objTypeName(o.type);
 }
 
@@ -1561,7 +1645,7 @@ static void DrawInspectorObject(Editor& ed) {
     }
     ImGui::PopStyleColor();
 
-    ImGui::TextColored(kTextMuted, "Type: %s", ObjectKindLabel(o).c_str());
+    ImGui::TextColored(kTextMuted, "Type: %s", ObjectKindLabel(o, ed.renderer).c_str());
     ImGui::Dummy(ImVec2(0, 3));
 
     if (ComponentHeader("Transform", &openTransform, 0)) {
@@ -1896,6 +1980,7 @@ static void DrawInspectorSound(Editor& ed) {
 
 static void DrawInspectorEmpty(Editor& ed) {
     static bool openScene = true;
+    static bool openPlayerController = true;
     static bool openMaterials = true;
 
     if (gFontSemibold) ImGui::PushFont(gFontSemibold);
@@ -1922,6 +2007,17 @@ static void DrawInspectorEmpty(Editor& ed) {
         ImGui::TextUnformatted(std::to_string(ed.scene.textures.size()).c_str());
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::TextColored(kTextMuted, "Use File or the Assets bar to import models and textures.");
+        ImGui::Dummy(ImVec2(0, 4));
+    }
+    ImGui::Dummy(ImVec2(0, 3));
+
+    if (ComponentHeader("Player Controller", &openPlayerController, 0, gIcons.move)) {
+        bool changed = ImGui::Checkbox("Enabled", &ed.scene.playerController);
+        if (ed.scene.playerController) {
+            changed |= DrawVector3Row("Start Position", &ed.scene.playerStartPos.x, 0.02f, "%.3f");
+            changed |= ImGui::Checkbox("Gravity", &ed.scene.playerGravity);
+        }
+        if (changed) ed.regenerate();
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
@@ -2124,7 +2220,7 @@ static void DrawHierarchyBody(Editor& ed) {
 
     for (int i = 0; i < (int)ed.scene.objects.size(); ++i) {
         const auto& o = ed.scene.objects[i];
-        drawRow(i, o.name.c_str(), ObjectKindLabel(o), ed.selectedObj == i, false, false, i);
+        drawRow(i, o.name.c_str(), ObjectKindLabel(o, ed.renderer), ed.selectedObj == i, false, false, i);
     }
     for (int i = 0; i < (int)ed.scene.lights.size(); ++i) {
         const auto& l = ed.scene.lights[i];
@@ -2292,7 +2388,7 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
             int thumbW = 0, thumbH = 0;
             const GLuint thumb = isImage ? ThumbnailForFile(entry.first, &thumbW, &thumbH) : 0;
             if (thumb) {
-                // Letterbox the preview inside the well instead of stretching it.
+                
                 ImVec2 imgMin = wellMin;
                 ImVec2 imgMax = wellMax;
                 if (thumbW > 0 && thumbH > 0) {
@@ -2366,6 +2462,203 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
         }
     }
     ImGui::EndChild();
+}
+
+static std::filesystem::path ProjectManifestPath(const std::filesystem::path& root) {
+    return root / "project.vek";
+}
+
+static bool HasProjectManifest(const std::filesystem::path& root) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(ProjectManifestPath(root), ec) && !ec;
+}
+
+static bool ReadProjectManifest(const std::filesystem::path& root,
+                                std::filesystem::path& scenePath,
+                                std::string& error) {
+    std::ifstream manifest(ProjectManifestPath(root));
+    if (!manifest) {
+        error = "Unable to open project.vek.";
+        return false;
+    }
+
+    std::string header;
+    int version = 0;
+    if (!(manifest >> header >> version) || header != "vek" || version != 1) {
+        error = "Unsupported or invalid project.vek format.";
+        return false;
+    }
+
+    std::string sceneName;
+    std::string key;
+    while (manifest >> key) {
+        if (key != "scene" || !(manifest >> std::quoted(sceneName))) {
+            error = "Invalid project.vek entry.";
+            return false;
+        }
+    }
+    if (sceneName.empty()) {
+        error = "project.vek does not specify a scene.";
+        return false;
+    }
+
+    const std::filesystem::path relativeScene(sceneName);
+    if (relativeScene.is_absolute() || relativeScene.has_root_name()) {
+        error = "The project scene path must be relative to the project folder.";
+        return false;
+    }
+    for (const auto& part : relativeScene.lexically_normal()) {
+        if (part == "..") {
+            error = "The project scene path cannot leave the project folder.";
+            return false;
+        }
+    }
+
+    scenePath = root / relativeScene;
+    std::ifstream sceneFile(scenePath, std::ios::binary);
+    if (!sceneFile) {
+        error = "Unable to open the scene file specified by project.vek.";
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+static std::filesystem::path LastProjectSettingsPath() {
+    const char* appData = std::getenv("APPDATA");
+    if (appData && *appData) return std::filesystem::path(appData) / "Vektor Engine" / "last_project.txt";
+    const char* home = std::getenv("HOME");
+    if (home && *home) return std::filesystem::path(home) / ".vektor_engine" / "last_project.txt";
+    return std::filesystem::current_path() / "last_project.txt";
+}
+
+static std::filesystem::path LoadLastProjectDirectory() {
+    std::ifstream settings(LastProjectSettingsPath());
+    std::string savedPath;
+    if (!settings || !std::getline(settings, savedPath) || savedPath.empty()) return {};
+
+    std::filesystem::path root(savedPath);
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec) || ec || !HasProjectManifest(root)) return {};
+    return std::filesystem::absolute(root, ec).lexically_normal();
+}
+
+static bool StoreLastProjectDirectory(const std::filesystem::path& root) {
+    const std::filesystem::path settingsPath = LastProjectSettingsPath();
+    std::error_code ec;
+    std::filesystem::create_directories(settingsPath.parent_path(), ec);
+    if (ec) return false;
+    std::ofstream settings(settingsPath, std::ios::trunc);
+    if (!settings) return false;
+    settings << root.string() << '\n';
+    return static_cast<bool>(settings);
+}
+
+static bool LoadProjectDirectory(Editor& ed, const std::filesystem::path& root,
+                                 std::string& error) {
+    if (!HasProjectManifest(root)) {
+        error.clear();
+        return true;
+    }
+
+    std::filesystem::path scenePath;
+    if (!ReadProjectManifest(root, scenePath, error)) return false;
+    std::ifstream sceneFile(scenePath, std::ios::binary);
+    if (!sceneFile) {
+        error = "Unable to read the scene file specified by project.vek.";
+        return false;
+    }
+
+    const std::string script((std::istreambuf_iterator<char>(sceneFile)),
+                             std::istreambuf_iterator<char>());
+    ed.scene.loadScript(script);
+    ed.renderer.reloadAssets(ed.scene.models, ed.scene.textures);
+    ed.selectedObj = -1;
+    ed.selectedLight = -1;
+    ed.selectedSound = -1;
+    ed.scriptText = script;
+    ed.scriptRegen = true;
+    ed.resetHistory();
+    error.clear();
+    return true;
+}
+
+static std::string UniqueNamePrefix(std::string name) {
+    while (!name.empty() && std::isdigit(static_cast<unsigned char>(name.back())))
+        name.pop_back();
+    return name.empty() ? "item" : name;
+}
+
+static bool CopySelection(Editor& ed) {
+    if (ed.selectedObj >= 0 && ed.selectedObj < static_cast<int>(ed.scene.objects.size())) {
+        ed.clipboardObject = ed.scene.objects[ed.selectedObj];
+        ed.clipboardKind = ClipboardKind::Object;
+    } else if (ed.selectedLight >= 0 && ed.selectedLight < static_cast<int>(ed.scene.lights.size())) {
+        ed.clipboardLight = ed.scene.lights[ed.selectedLight];
+        ed.clipboardKind = ClipboardKind::Light;
+    } else if (ed.selectedSound >= 0 && ed.selectedSound < static_cast<int>(ed.scene.sounds.size())) {
+        ed.clipboardSound = ed.scene.sounds[ed.selectedSound];
+        ed.clipboardKind = ClipboardKind::Sound;
+    } else {
+        return false;
+    }
+    ed.clipboardPasteCount = 0;
+    return true;
+}
+
+static bool PasteSelection(Editor& ed) {
+    const float offset = static_cast<float>(++ed.clipboardPasteCount);
+    if (ed.clipboardKind == ClipboardKind::Object) {
+        SceneObject object = ed.clipboardObject;
+        object.name = ed.scene.makeUniqueName(UniqueNamePrefix(object.name));
+        object.pos.x += offset;
+        ed.scene.objects.push_back(object);
+        ed.selectedObj = static_cast<int>(ed.scene.objects.size()) - 1;
+        ed.selectedLight = -1;
+        ed.selectedSound = -1;
+    } else if (ed.clipboardKind == ClipboardKind::Light) {
+        Light light = ed.clipboardLight;
+        light.name = ed.scene.makeUniqueName(UniqueNamePrefix(light.name));
+        light.pos.x += offset;
+        ed.scene.lights.push_back(light);
+        ed.selectedLight = static_cast<int>(ed.scene.lights.size()) - 1;
+        ed.selectedObj = -1;
+        ed.selectedSound = -1;
+    } else if (ed.clipboardKind == ClipboardKind::Sound) {
+        SoundObject sound = ed.clipboardSound;
+        sound.name = ed.scene.makeUniqueName(UniqueNamePrefix(sound.name));
+        sound.pos.x += offset;
+        ed.scene.sounds.push_back(sound);
+        ed.selectedSound = static_cast<int>(ed.scene.sounds.size()) - 1;
+        ed.selectedObj = -1;
+        ed.selectedLight = -1;
+        if (ed.audio.ready() && !sound.path.empty())
+            ed.audio.load(sound.name, sound.path);
+    } else {
+        --ed.clipboardPasteCount;
+        return false;
+    }
+    ed.regenerate();
+    return true;
+}
+
+static bool DeleteSelection(Editor& ed) {
+    if (ed.selectedObj >= 0 && ed.selectedObj < static_cast<int>(ed.scene.objects.size())) {
+        ed.scene.removeObject(ed.selectedObj);
+    } else if (ed.selectedLight >= 0 && ed.selectedLight < static_cast<int>(ed.scene.lights.size())) {
+        ed.scene.removeLight(ed.selectedLight);
+    } else if (ed.selectedSound >= 0 && ed.selectedSound < static_cast<int>(ed.scene.sounds.size())) {
+        ed.scene.removeSound(ed.selectedSound);
+    } else {
+        return false;
+    }
+    ed.selectedObj = -1;
+    ed.selectedLight = -1;
+    ed.selectedSound = -1;
+    ed.gizmoDrag.active = false;
+    ed.hoverAxis = -1;
+    ed.regenerate();
+    return true;
 }
 
 int main() {
@@ -2443,11 +2736,13 @@ int main() {
 
     bool projectChosen = false;
     std::string projectError;
+    std::string projectStatus;
     char projectPathBuf[1024] = {0};
     {
-        const std::string initialProject = assetRoot.empty()
-            ? std::filesystem::current_path().string()
-            : assetRoot.string();
+        const std::filesystem::path lastProject = LoadLastProjectDirectory();
+        const std::string initialProject = !lastProject.empty()
+            ? lastProject.string()
+            : assetRoot.empty() ? std::filesystem::current_path().string() : assetRoot.string();
         std::snprintf(projectPathBuf, sizeof(projectPathBuf), "%s", initialProject.c_str());
     }
     bool focusProjectPath = true;
@@ -2460,11 +2755,20 @@ int main() {
             return false;
         }
         const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
-        assetRoot = (ec ? path : absolute).lexically_normal();
+        const std::filesystem::path projectRoot = (ec ? path : absolute).lexically_normal();
+        std::string loadError;
+        if (!LoadProjectDirectory(ed, projectRoot, loadError)) {
+            projectError = loadError;
+            return false;
+        }
+        assetRoot = projectRoot;
         assetBrowserPath = assetRoot;
         selectedAssetPath.clear();
         projectError.clear();
+        projectStatus.clear();
         projectChosen = true;
+        if (HasProjectManifest(assetRoot) && !StoreLastProjectDirectory(assetRoot))
+            std::fprintf(stderr, "[project] unable to save last project location\n");
         const std::string title = "Vektor Engine  -  " + assetRoot.filename().string();
         glfwSetWindowTitle(win, title.c_str());
         return true;
@@ -2474,6 +2778,7 @@ int main() {
     ed.scene.addObject(ObjType::Sphere, Vec3(2, 0.5f, 0), {1,1,1}, {0.40f,0.65f,0.90f});
     ed.scene.addPointLight(Vec3(-2, 3, 2), {1.0f,0.95f,0.85f}, 12.0f);
     ed.regenerate();
+    ed.resetHistory();
 
     char scriptBuf[16384] = {0};
     double lastTime = glfwGetTime();
@@ -2487,6 +2792,52 @@ int main() {
         ed.gizmoDrag.active = false;
         ed.hoverAxis = -1;
         ed.scriptText = scriptBuf;
+        ed.commitHistory();
+    };
+
+    auto saveProject = [&]() {
+        if (assetRoot.empty()) {
+            projectStatus = "No project folder is open.";
+            return false;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(assetRoot, ec);
+        if (ec) {
+            projectStatus = "Unable to create the project folder: " + ec.message();
+            return false;
+        }
+
+        const std::filesystem::path scenePath = assetRoot / "scene.scr";
+        std::ofstream sceneFile(scenePath, std::ios::binary | std::ios::trunc);
+        if (!sceneFile) {
+            projectStatus = "Unable to write scene.scr.";
+            return false;
+        }
+        sceneFile.write(scriptBuf, static_cast<std::streamsize>(std::strlen(scriptBuf)));
+        sceneFile.close();
+        if (!sceneFile) {
+            projectStatus = "Unable to finish writing scene.scr.";
+            return false;
+        }
+
+        std::ofstream manifest(ProjectManifestPath(assetRoot), std::ios::trunc);
+        if (!manifest) {
+            projectStatus = "Unable to write project.vek.";
+            return false;
+        }
+        manifest << "vek 1\nscene \"scene.scr\"\n";
+        manifest.close();
+        if (!manifest) {
+            projectStatus = "Unable to finish writing project.vek.";
+            return false;
+        }
+
+        if (!StoreLastProjectDirectory(assetRoot)) {
+            projectStatus = "Project saved, but the last project location could not be saved.";
+            return true;
+        }
+        projectStatus = "Project saved.";
+        return true;
     };
 
     auto focusSelection = [&]() {
@@ -2601,9 +2952,34 @@ int main() {
                 if (ImGui::MenuItem("Import Texture...")) ImportTextureDialog(ed);
                 if (ImGui::MenuItem("Import Sound...")) ImportSoundDialog(ed);
                 ImGui::Separator();
+                if (ImGui::MenuItem("Save Project", "Ctrl+S")) saveProject();
                 if (ImGui::MenuItem("Apply & Recompile")) applyScript();
                 ImGui::Separator();
+                if (!projectStatus.empty())
+                    ImGui::TextColored(projectStatus == "Project saved." ? kTextMuted
+                                      : ImVec4(0.90f, 0.36f, 0.36f, 1.0f), "%s",
+                                      projectStatus.c_str());
                 if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(win, GLFW_TRUE);
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Edit")) {
+                ImGui::BeginDisabled(ed.undoHistory.empty());
+                if (ImGui::MenuItem("Undo", "Ctrl+Z")) ed.undo();
+                ImGui::EndDisabled();
+                ImGui::BeginDisabled(ed.redoHistory.empty());
+                if (ImGui::MenuItem("Redo", "Ctrl+Y")) ed.redo();
+                ImGui::EndDisabled();
+                ImGui::Separator();
+                if (ImGui::MenuItem("Cut", "Ctrl+X")) {
+                    if (CopySelection(ed)) DeleteSelection(ed);
+                }
+                if (ImGui::MenuItem("Copy", "Ctrl+C")) CopySelection(ed);
+                ImGui::BeginDisabled(ed.clipboardKind == ClipboardKind::None);
+                if (ImGui::MenuItem("Paste", "Ctrl+V")) PasteSelection(ed);
+                ImGui::EndDisabled();
+                if (ImGui::MenuItem("Duplicate", "Ctrl+D")) {
+                    if (CopySelection(ed)) PasteSelection(ed);
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("View")) {
@@ -2685,7 +3061,26 @@ int main() {
                 bool hovered = ImGui::IsWindowHovered();
                 ImGuiIO& gio = ImGui::GetIO();
 
-                if (hovered && !gio.WantCaptureKeyboard) {
+                if (!gio.WantCaptureKeyboard && !gio.WantTextInput && gio.KeyCtrl) {
+                    if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+                        if (gio.KeyShift) ed.redo();
+                        else ed.undo();
+                    } else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
+                        ed.redo();
+                    } else if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+                        CopySelection(ed);
+                    } else if (ImGui::IsKeyPressed(ImGuiKey_X, false)) {
+                        if (CopySelection(ed)) DeleteSelection(ed);
+                    } else if (ImGui::IsKeyPressed(ImGuiKey_V, false)) {
+                        PasteSelection(ed);
+                    } else if (ImGui::IsKeyPressed(ImGuiKey_D, false)) {
+                        if (CopySelection(ed)) PasteSelection(ed);
+                    } else if (ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+                        saveProject();
+                    }
+                }
+
+                if (hovered && !gio.WantCaptureKeyboard && !gio.KeyCtrl) {
                     std::vector<std::string> triggeredKeys;
                     for (const auto& event : ed.scene.scriptEvents) {
                         if (event.type != "key" ||
@@ -2720,7 +3115,7 @@ int main() {
                 }
 
                 bool rightMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-                if ((hovered || rightMouseDown) && !gio.WantTextInput) {
+                if ((hovered || rightMouseDown) && !gio.WantTextInput && !gio.KeyCtrl) {
                     float moveSpeed = ed.camera.speed * dt;
                     if (ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift))
                         moveSpeed *= 4.0f;
@@ -2854,7 +3249,7 @@ int main() {
                     ImGui::Dummy(vpSize);
                 }
 
-                // Light gizmos: billboard the light icon at each light position.
+                
                 auto lightIconPos = [&](int index, ImVec2& out) -> bool {
                     if (index < 0 || index >= (int)ed.scene.lights.size()) return false;
                     const auto& l = ed.scene.lights[index];
@@ -2980,23 +3375,37 @@ int main() {
                             const Vec3 dir = gizmoAxisDir(d.axis, d.gizmoRot);
                             const Vec3 viewDir = normalize(gizmoOrigin - ed.camera.pos);
                             Vec3 n = viewDir - dir * dot(viewDir, dir);
-                            if (length(n) < 1e-4f) n = cross(dir, Vec3(0, 1, 0));
-                            if (length(n) < 1e-4f) n = Vec3(0, 0, 1);
+                            if (length(n) < 1e-4f) n = cross(dir, ed.camera.right());
+                            if (length(n) < 1e-4f) n = cross(dir, ed.camera.up());
                             d.planeNormal = normalize(n);
                             d.axisDir = dir;
                             Vec3 hit;
                             d.startAxisParam = rayPlanePoint(r, d.planePoint, d.planeNormal, hit)
                                 ? dot(hit - d.planePoint, dir) : 0.0f;
+                            ImVec2 axisStart;
+                            ImVec2 axisEnd;
+                            const float worldLength = gizmoLength(ed.camera, gizmoOrigin, proj, vpH);
+                            if (projectToScreen(gizmoOrigin, view, proj, vpW, vpH, axisStart) &&
+                                projectToScreen(gizmoOrigin + dir * worldLength, view, proj,
+                                                vpW, vpH, axisEnd)) {
+                                const float screenX = axisEnd.x - axisStart.x;
+                                const float screenY = axisEnd.y - axisStart.y;
+                                const float screenLength = std::sqrt(screenX * screenX + screenY * screenY);
+                                if (screenLength > 1e-3f) {
+                                    d.axisScreenDir = ImVec2(screenX / screenLength, screenY / screenLength);
+                                    d.axisWorldPerPixel = worldLength / screenLength;
+                                }
+                            }
                         } else {
                             d.planeNormal = normalize(ed.camera.pos - gizmoOrigin);
                             Vec3 hit;
-                            rayPlanePoint(r, d.planePoint, d.planeNormal, hit);
-                            d.startHit = hit;
+                            d.startHitValid = rayPlanePoint(r, d.planePoint, d.planeNormal, hit);
+                            if (d.startHitValid) d.startHit = hit;
                         }
                         ed.gizmoDrag = d;
                         ed.hoverAxis = d.axis;
                     } else {
-                        // Prefer the visible light icon so it can be clicked directly.
+                        
                         int iconLight = -1;
                         const float iconPickHalf = kLightGizmoIconHalf + 4.0f;
                         for (int i = 0; i < (int)ed.scene.lights.size(); ++i) {
@@ -3048,9 +3457,21 @@ int main() {
                         const bool snap = ImGui::GetIO().KeyCtrl;
 
                         if (d.axis >= 0 && d.axis <= 2) {
-                            Vec3 hit;
-                            if (rayPlanePoint(r, d.planePoint, d.planeNormal, hit)) {
-                                float delta = dot(hit - d.planePoint, d.axisDir) - d.startAxisParam;
+                            float delta = 0.0f;
+                            bool axisChanged = false;
+                            if (d.axisWorldPerPixel > 0.0f) {
+                                delta = ((mouse.x - d.startMouse.x) * d.axisScreenDir.x +
+                                         (mouse.y - d.startMouse.y) * d.axisScreenDir.y) *
+                                        d.axisWorldPerPixel;
+                                axisChanged = true;
+                            } else {
+                                Vec3 hit;
+                                if (rayPlanePoint(r, d.planePoint, d.planeNormal, hit)) {
+                                    delta = dot(hit - d.planePoint, d.axisDir) - d.startAxisParam;
+                                    axisChanged = true;
+                                }
+                            }
+                            if (axisChanged) {
                                 if (snap) delta = std::round(delta / 0.25f) * 0.25f;
                                 if (d.mode == GizmoMode::Move) {
                                     newPos = d.startPos + d.axisDir * delta;
@@ -3061,22 +3482,30 @@ int main() {
                                 changed = true;
                             }
                         } else {
-                            Vec3 hit;
-                            if (rayPlanePoint(r, d.planePoint, d.planeNormal, hit)) {
-                                if (d.mode == GizmoMode::Move) {
+                            if (d.mode == GizmoMode::Move) {
+                                Vec3 hit;
+                                if (d.startHitValid &&
+                                    rayPlanePoint(r, d.planePoint, d.planeNormal, hit)) {
                                     newPos = d.startPos + (hit - d.startHit);
                                 } else {
+                                    const float wpp = gizmoWorldPerPixel(ed.camera, d.startPos, proj, vpH);
                                     const float dx = mouse.x - d.startMouse.x;
                                     const float dy = mouse.y - d.startMouse.y;
-                                    const float factor = std::clamp(1.0f + (dx - dy) * 0.006f, 0.01f, 100.0f);
-                                    newSize = Vec3(std::max(0.01f, d.startSize.x * factor),
-                                                   std::max(0.01f, d.startSize.y * factor),
-                                                   std::max(0.01f, d.startSize.z * factor));
-                                    if (snap) {
-                                        newSize.x = std::max(0.1f, std::round(newSize.x * 10.0f) / 10.0f);
-                                        newSize.y = std::max(0.1f, std::round(newSize.y * 10.0f) / 10.0f);
-                                        newSize.z = std::max(0.1f, std::round(newSize.z * 10.0f) / 10.0f);
-                                    }
+                                    newPos = d.startPos + ed.camera.right() * (dx * wpp)
+                                           - ed.camera.up() * (dy * wpp);
+                                }
+                                changed = true;
+                            } else {
+                                const float dx = mouse.x - d.startMouse.x;
+                                const float dy = mouse.y - d.startMouse.y;
+                                const float factor = std::clamp(1.0f + (dx - dy) * 0.006f, 0.01f, 100.0f);
+                                newSize = Vec3(std::max(0.01f, d.startSize.x * factor),
+                                               std::max(0.01f, d.startSize.y * factor),
+                                               std::max(0.01f, d.startSize.z * factor));
+                                if (snap) {
+                                    newSize.x = std::max(0.1f, std::round(newSize.x * 10.0f) / 10.0f);
+                                    newSize.y = std::max(0.1f, std::round(newSize.y * 10.0f) / 10.0f);
+                                    newSize.z = std::max(0.1f, std::round(newSize.z * 10.0f) / 10.0f);
                                 }
                                 changed = true;
                             }
@@ -3102,10 +3531,8 @@ int main() {
                     }
                 }
 
-                if (inside && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
-                    if (ed.selectedObj >= 0) { ed.scene.removeObject(ed.selectedObj); ed.selectedObj = -1; ed.regenerate(); }
-                    else if (ed.selectedLight >= 0) { ed.scene.removeLight(ed.selectedLight); ed.selectedLight = -1; ed.regenerate(); }
-                }
+                if (inside && !gio.WantCaptureKeyboard && ImGui::IsKeyPressed(ImGuiKey_Delete))
+                    DeleteSelection(ed);
             }
 
             ImGui::EndChild();
@@ -3191,6 +3618,7 @@ int main() {
         ImGui::End();
 
         HandleWindowBorderResize(win);
+        ed.updateHistory(ed.gizmoDrag.active || ImGui::IsAnyItemActive(), ed.scriptRegen);
 
         ImGui::Render();
         glViewport(0, 0, winW, winH);
