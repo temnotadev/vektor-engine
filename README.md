@@ -8,11 +8,11 @@ Open Source game engine inspired by UE rendering techniques like ReSTIR DI from 
 
 ## Features
 
-- Realtime Ray Tracing with 1000+ lights via Solar DI (Optimized ReSTIR), RTGI
+- Realtime Ray Tracing with 1000+ lights via Solar DI (Optimized ReSTIR), RTGI, and Mixed RT Reflections
 - Easy scripting language .SCR
 - Optimized Editor
 - Vulkan Crossplatform
-- NRD Denoiser
+- NRD Denoising and DLSS (Upscaling only for NVIDIA GPUs)
 
 ## Demo
 
