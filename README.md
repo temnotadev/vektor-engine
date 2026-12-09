@@ -12,7 +12,7 @@ Open Source game engine inspired by UE rendering techniques like ReSTIR DI from 
 - Easy scripting language .SCR
 - Optimized Editor
 - Vulkan Crossplatform
-- NRD Denoiser
+- NRD Denoiser and DLSS Upscaling
 
 ## Demo
 
