@@ -3,7 +3,7 @@ builtin pointlights 0
 gi screen
 gi offscreen 4
 area on
-ssr_blur 30
+ssr_blur 50
 ssr_opacity 1
 ssr_edge_fade 0.1
 ssr_temporal 0.9
@@ -13,7 +13,7 @@ denoise 1
 dlss off
 
 ui panel demo_panel 0.025 0.035 0.19 0.095 0.07 0.075 0.09 0.94
-ui text demo_title 0.04 0.047 0.018 0.88 0.90 0.94 "PERFORMANCE"
+ui text demo_title 0.04 0.047 0.018 0.88 0.90 0.94 "Perfomance"
 ui stats demo_gpu 0.04 0.075 0.018 0.66 0.70 0.77
 
 sound lofi projects/builtinproject/lofi.mp3 volume 0.5 loop

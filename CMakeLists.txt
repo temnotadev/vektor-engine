@@ -75,21 +75,20 @@ FetchContent_Declare(JoltPhysics
 FetchContent_MakeAvailable(JoltPhysics)
 
 
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-  set(MAIN_CPP ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
-  set(MAIN_CPP ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
-else()
-  message(FATAL_ERROR "main.cpp not found next to CMakeLists.txt or in src/")
+set(MAIN_CPP ${CMAKE_CURRENT_SOURCE_DIR}/rtengine/main.cpp)
+if(NOT EXISTS ${MAIN_CPP})
+  message(FATAL_ERROR "Runtime entry point not found: ${MAIN_CPP}")
 endif()
-add_executable(rt_renderer ${MAIN_CPP} ${CMAKE_CURRENT_SOURCE_DIR}/physics.cpp ${CMAKE_CURRENT_SOURCE_DIR}/audio.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/fbxloader.cpp)
+add_executable(rt_renderer ${MAIN_CPP}
+  ${CMAKE_CURRENT_SOURCE_DIR}/rtengine/physics.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/rtengine/audio.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/rtengine/fbxloader.cpp)
 target_link_libraries(rt_renderer PRIVATE Vulkan::Vulkan glfw NRD NRI NRDIntegration Jolt meshoptimizer assimp::assimp)
 if(WIN32)
   target_link_libraries(rt_renderer PRIVATE ole32 winmm gdi32)
 endif()
 
-target_include_directories(rt_renderer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
+target_include_directories(rt_renderer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtengine ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
 
 
 set(STREAMLINE_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/streamline-sdk-v2.14.16" CACHE PATH "NVIDIA Streamline SDK root")

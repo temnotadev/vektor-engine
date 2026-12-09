@@ -4,12 +4,13 @@
 # Usage:  .\recompile_shaders.ps1
 #
 # Flags match the CMake "shaders" target:
-#   glslangValidator -V --target-env vulkan1.2 -I<root> <name>.comp -o <name>.comp.spv
+#   glslangValidator -V --target-env vulkan1.2 -I<shader-dir> <name>.comp -o <name>.comp.spv
 
 $ErrorActionPreference = "Stop"
 
 # Resolve paths relative to this script, so it works from any working directory.
 $root    = Split-Path -Parent $MyInvocation.MyCommand.Path
+$shaderDir = Join-Path $root "shaders"
 $outDir  = Join-Path $root "build\shaders"
 
 # Prefer the Vulkan SDK, fall back to glslangValidator on PATH.
@@ -27,9 +28,9 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 $failed = 0
 foreach ($name in $shaders) {
-    $src = Join-Path $root "$name.comp"
+    $src = Join-Path $shaderDir "$name.comp"
     $dst = Join-Path $outDir "$name.comp.spv"
-    $log = & $compiler -V --target-env vulkan1.2 -I"$root" "$src" -o "$dst" 2>&1
+    $log = & $compiler -V --target-env vulkan1.2 -I"$shaderDir" "$src" -o "$dst" 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Error "FAILED: $name.comp`n$log"
         $failed++
@@ -47,7 +48,7 @@ foreach ($cfg in @("Debug", "Release")) {
     if (-not (Test-Path $target)) { continue }
     foreach ($f in $spvFiles) { Copy-Item -Force $f.FullName (Join-Path $target $f.Name) }
     # Custom shaders include common.glsl from this folder at runtime.
-    Copy-Item -Force (Join-Path $root "common.glsl") (Join-Path $target "common.glsl")
+    Copy-Item -Force (Join-Path $shaderDir "common.glsl") (Join-Path $target "common.glsl")
     Write-Output ("Synced {0} SPVs -> {1}" -f $spvFiles.Count, $target)
 }
 

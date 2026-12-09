@@ -1,5 +1,5 @@
 #include "scene.hpp"
-#include "../audio.hpp"
+#include "audio.hpp"
 #include <algorithm>
 #include <sstream>
 #include <iomanip>

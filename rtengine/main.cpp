@@ -1317,7 +1317,7 @@ int activeDlssMode = 0;
     nrdDISettings.diffuseMaxAccumulatedFrameNum = 30;
     nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 5;
     nrdDISettings.specularMaxAccumulatedFrameNum = 30;
-    nrdDISettings.specularMaxFastAccumulatedFrameNum = 6;
+    nrdDISettings.specularMaxFastAccumulatedFrameNum = 7;
     nrdDISettings.atrousIterationNum = 4;
     nrd::ReblurSettings nrdGISettings{};
     nrdGISettings.maxAccumulatedFrameNum = 5;
