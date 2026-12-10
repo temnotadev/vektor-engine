@@ -187,7 +187,7 @@ vec3 ssrLit(ivec2 sp, uint mode) {
 
 vec3 ssrBlur(ivec2 centerPx, vec4 mat, uint mode, float rot) {
     float roughness = max(1.0 - mat.y, 0.045);
-    float radius = clamp((1.0 + roughness * U.params3.w) * 6.0, 4.0, 48.0);
+    float radius = clamp((1.0 + roughness * ssrBlurForMaterial(mat)) * 6.0, 4.0, 48.0);
     float sigma  = radius * 0.5;
     float inv2s2 = 1.0 / (2.0 * sigma * sigma);
     float diskR  = min(radius, SSR_BLUR_MAX_PX);

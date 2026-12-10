@@ -28,7 +28,7 @@ namespace rtproxy_detail {
 inline V3 v3(const float* p) { return {p[0], p[1], p[2]}; }
 inline void set4(float* d, V3 v) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = 0; }
 
-using GroupKey = std::array<uint32_t, 10>;
+using GroupKey = std::array<uint32_t, 11>;
 
 inline GroupKey keyOf(const GpuTri& t) {
     GroupKey k{};
@@ -38,6 +38,7 @@ inline GroupKey keyOf(const GpuTri& t) {
     k[4] = bits(t.material[0]); k[5] = bits(t.material[1]);   
     k[6] = bits(t.material[2]); k[7] = bits(t.material[3]);   
     k[8] = t.cache[2]; k[9] = t.cache[3];                     
+    k[10] = bits(t.emission[3]);
     return k;
 }
 

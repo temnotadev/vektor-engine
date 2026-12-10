@@ -25,5 +25,8 @@ void main() {
 
     imageStore(gND,     ip, vec4(n, h.t));
     imageStore(gAlbedo, ip, emissive ? vec4(t.emission.rgb, 1.0) : vec4(triAlbedo(t, h.bary, texLod(t, h.t)), 0.0));
-    imageStore(gMaterial, ip, vec4(t.material.y, t.material.z, abs(t.material.w), t.material.w < 0.0 ? 1.0 : 0.0));
+    // Material alpha stores SSR enable plus the optional blur override.
+    float ssrSettings = t.emission.w >= 0.0 ? t.emission.w + SSR_BLUR_OVERRIDE_OFFSET : 1.0;
+    imageStore(gMaterial, ip, vec4(t.material.y, t.material.z, abs(t.material.w),
+                                   t.material.w < 0.0 ? ssrSettings : 0.0));
 }

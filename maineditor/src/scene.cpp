@@ -150,6 +150,7 @@ std::string Scene::generateScript() const {
             if (m.smoothness != 0.5f)   ss << " smoothness " << m.smoothness;
             if (m.reflectivity != 0.0f) ss << " reflectivity " << m.reflectivity;
             if (m.ssr)                  ss << " ssr on";
+            if (m.ssrBlur >= 0.0f)      ss << " ssr_blur " << m.ssrBlur;
             ss << "\n";
         }
         ss << "\n";
@@ -339,6 +340,8 @@ void Scene::loadScript(const std::string& text) {
                     ls >> material.smoothness;
                 } else if (key == "reflectivity") {
                     ls >> material.reflectivity;
+                } else if (key == "ssr_blur") {
+                    ls >> material.ssrBlur;
                 } else if (key == "ssr") {
                     std::string value;
                     if (!(ls >> value)) break;
@@ -576,6 +579,8 @@ void Scene::loadScript(const std::string& text) {
                     ls >> material.smoothness;
                 } else if (setting == "reflectivity") {
                     ls >> material.reflectivity;
+                } else if (setting == "ssr_blur") {
+                    ls >> material.ssrBlur;
                 } else if (setting == "ssr") {
                     std::string value;
                     if (ls >> value) material.ssr = value == "on" || value == "true" || value == "1";

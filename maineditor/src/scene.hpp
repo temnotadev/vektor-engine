@@ -36,6 +36,7 @@ struct Material {
     float metallic = 0.0f;
     float smoothness = 0.5f;
     float reflectivity = 0.0f;
+    float ssrBlur = -1.0f;
     bool  ssr = false;
 };
 

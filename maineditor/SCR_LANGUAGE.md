@@ -49,11 +49,13 @@ Materials are declared as assets and then assigned to objects:
 ```scr
 material <id> [color r g b] [texture id|none] [normal id|none]
               [metallic 0..1] [smoothness 0..1] [reflectivity 0..1] [ssr on|off]
+              [ssr_blur 0..64]
 ```
 
 - `texture` is the albedo map; `normal` is a tangent-space normal map. Both reference IDs declared with the `texture` command and use `none` to clear.
 - `metallic`, `smoothness`, and `reflectivity` are in `0..1`. Smoothness controls specular sharpness, metallic tints the reflection and darkens diffuse light, and reflectivity adds environment response.
 - `ssr on` enables screen-space reflections for surfaces using the material.
+- `ssr_blur` overrides the global `ssr_blur` strength for this material; omit it to use the global setting.
 - A material's color is multiplied with the object's spawn color.
 - Assign a material to an object with `spawn ... material <id>` or change it later with `set <object> material <id>`.
 
@@ -63,12 +65,12 @@ material <id> [color r g b] [texture id|none] [normal id|none]
 ssr_blur <value 0..64>
 ```
 
-Sets the strength of the screen-space reflection blur (a rough pixel-radius scale, default `2`). Lower values give crisp reflections, higher values give soft, frosted reflections. Roughness (from `smoothness`) still modulates the blur per material; `ssr_blur` scales the overall amount.
+Sets the global strength of the screen-space reflection blur (a rough pixel-radius scale, default `2`). Lower values give crisp reflections, higher values give soft, frosted reflections. Roughness (from `smoothness`) still modulates the blur. A material's optional `ssr_blur` value overrides this global strength for that material.
 
 ```scr
 texture brick   assets/brick.png
 texture brick_n assets/brick_normal.png
-material brick_wall texture brick normal brick_n smoothness 0.35 reflectivity 0.15
+material brick_wall texture brick normal brick_n smoothness 0.35 reflectivity 0.15 ssr on ssr_blur 6
 spawn wall1 cube pos 0 1 0 size 4 3 0.2 material brick_wall
 ```
 

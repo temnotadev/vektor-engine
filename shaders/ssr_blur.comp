@@ -41,7 +41,8 @@ void blurPass(ivec2 hp, ivec2 halfSize) {
     SsrSurf c = ssrSurfAt(ssrRepPx(hp));
     if (c.t <= 0.0) { storeDst(hp, center); return; }     
 
-    float sigma = clamp(max(U.params3.w * 0.25, SSR_MIN_SIGMA), SSR_MIN_SIGMA, float(SSR_BLUR_RADIUS) * 0.5);
+    float blur = ssrBlurForMaterial(imageLoad(gMaterial, ssrRepPx(hp)));
+    float sigma = clamp(max(blur * 0.25, SSR_MIN_SIGMA), SSR_MIN_SIGMA, float(SSR_BLUR_RADIUS) * 0.5);
     int   R     = min(SSR_BLUR_RADIUS, int(ceil(2.5 * sigma)));
     float inv2s2 = 1.0 / (2.0 * sigma * sigma);
     ivec2 dir = SSR_PASS == 1u ? ivec2(0, 1) : ivec2(1, 0);

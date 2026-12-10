@@ -117,6 +117,7 @@ struct Material {
     V3 color{1, 1, 1};
     int tex = -1, normal = -1;
     float metallic = 0.0f, smoothness = 0.5f, reflectivity = 0.0f;
+    float ssrBlur = -1.0f;
     bool ssr = false;
 };
 struct LightDef {
@@ -715,11 +716,13 @@ struct Scene {
 
     void addTri(V3 a, V3 b, V3 c, V3 albedo, V3 emission, const float uv[3][2], int layer, float footprint,
                 uint32_t wrapMode = 0u, uint32_t filterMode = 0u, int normalLayer = -1,
-                float metallic = 0.0f, float smoothness = 0.5f, float reflectivity = 0.0f, bool ssr = false) {
+                float metallic = 0.0f, float smoothness = 0.5f, float reflectivity = 0.0f, bool ssr = false,
+                float ssrBlur = -1.0f) {
         if (tris.size() >= MAX_TRIS) { truncated = true; return; }
         GpuTri t{};
         auto set4 = [](float* d, V3 v) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = 0; };
         set4(t.p0, a); set4(t.p1, b); set4(t.p2, c); set4(t.albedo, albedo); set4(t.emission, emission);
+        t.emission[3] = ssrBlur; // Emission alpha is unused by shaders.
         t.uv01[0] = uv[0][0]; t.uv01[1] = uv[0][1]; t.uv01[2] = uv[1][0]; t.uv01[3] = uv[1][1];
         t.uv2m[0] = uv[2][0]; t.uv2m[1] = uv[2][1]; t.uv2m[2] = float(layer); t.uv2m[3] = footprint;
         t.material[0] = float(normalLayer); t.material[1] = metallic; t.material[2] = smoothness;
@@ -751,7 +754,7 @@ struct Scene {
             layoutHash = (layoutHash ^ static_cast<uint32_t>(layer)) * 1099511628211ull;
             layoutHash = (layoutHash ^ static_cast<uint32_t>(normalLayer)) * 1099511628211ull;
             hashFloat(albedo.x); hashFloat(albedo.y); hashFloat(albedo.z);
-            hashFloat(metallic); hashFloat(smoothness); hashFloat(reflectivity);
+            hashFloat(metallic); hashFloat(smoothness); hashFloat(reflectivity); hashFloat(ssrBlur);
             layoutHash = (layoutHash ^ static_cast<uint64_t>(ssr)) * 1099511628211ull;
             if (!dummy)
                 for (V3 v : {a, b, c}) {
@@ -792,7 +795,7 @@ inline void buildScene(const World& w, Scene& s) {
         V3 albedo = emissive ? V3{0, 0, 0} : o.color;
         int layer = o.tex;
         int normalLayer = -1;
-        float metallic = 0.0f, smoothness = 0.5f, reflectivity = 0.0f;
+        float metallic = 0.0f, smoothness = 0.5f, reflectivity = 0.0f, ssrBlur = -1.0f;
         bool ssr = false;
         if (material) {
             albedo = {albedo.x * material->color.x, albedo.y * material->color.y, albedo.z * material->color.z};
@@ -801,6 +804,7 @@ inline void buildScene(const World& w, Scene& s) {
             metallic = material->metallic;
             smoothness = material->smoothness;
             reflectivity = material->reflectivity;
+            ssrBlur = material->ssrBlur;
             ssr = material->ssr;
         }
         if (emissive) layer = -1;
@@ -833,7 +837,7 @@ inline void buildScene(const World& w, Scene& s) {
             s.addTri(q[0], q[1], q[2], triangleAlbedo, emitOn ? o.emit : V3{0, 0, 0},
                      uv, triangleLayer, footprint,
                      o.texClamp ? 1u : 0u, o.texNearest ? 1u : 0u, normalLayer,
-                     metallic, smoothness, reflectivity, ssr);
+                     metallic, smoothness, reflectivity, ssr, ssrBlur);
         };
         if (m.hasFBX) {
             std::vector<FBXTrianglePose> pose;
@@ -1120,6 +1124,9 @@ private:
                 *layer = it->second;
             }
             i += 2;
+        } else if (key == "ssr_blur" && i + 1 < t.size()) {
+            m.ssrBlur = std::clamp(num(t[i + 1], ln), 0.0f, 64.0f);
+            i += 2;
         } else if ((key == "metallic" || key == "smoothness" || key == "reflectivity") && i + 1 < t.size()) {
             float value = std::clamp(num(t[i + 1], ln), 0.0f, 1.0f);
             if (key == "metallic") m.metallic = value;
@@ -1245,7 +1252,7 @@ private:
             }
             w.texIds[t[1]] = layer;
         } else if (c == "material") {
-            if (!need(t, 2, ln, "material <id> [color r g b] [texture id|none] [normal id|none] [metallic v] [smoothness v] [reflectivity v] [ssr on|off]")) return;
+            if (!need(t, 2, ln, "material <id> [color r g b] [texture id|none] [normal id|none] [metallic v] [smoothness v] [reflectivity v] [ssr on|off] [ssr_blur 0..64]")) return;
             Material& material = w.materials[t[1]];
             for (size_t i = 2; i < t.size();) {
                 if (!materialOption(material, t, i, ln)) return;

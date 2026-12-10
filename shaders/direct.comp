@@ -27,7 +27,7 @@ void main() {
 
     vec3 Ld = vec3(0.0);
     vec3 Ls = vec3(0.0);
-    float hitDist = 0.0;
+    float hitDist = 65504.0;
     Res r = unpackRes(imageLoad(resSpatial, ip));
     if (r.light != NO_LIGHT && r.W > 0.0) {
         LightEval e = evalLight(r.light, r.u, p, n);
@@ -49,7 +49,7 @@ void main() {
             vec3 F = f0 + (1.0 - f0) * pow(1.0 - voH, 5.0);
             vec3 specular = D * gv * gl * F / max(4.0 * noV * noL, 1e-5);
             Ld = e.f * r.W * (1.0 / PI);
-            Ls = e.f * r.W / noL * specular;
+            Ls = e.f * r.W * specular;
         }
     }
     float l = luminance(Ld);

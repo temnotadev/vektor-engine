@@ -167,8 +167,8 @@ void main() {
         color = alb.rgb;                                       
     } else if (nd.w > 0.0) {
         float metallic = clamp(mat.x, 0.0, 1.0);
-        vec3 direct = alb.rgb * imageLoad(dirCur, ip).rgb * (1.0 - metallic) +
-                      blurSpecular(ip);
+        vec3 specular = U.params3.z > 0.0 ? imageLoad(directSpec, ip).rgb : blurSpecular(ip);
+        vec3 direct = alb.rgb * imageLoad(dirCur, ip).rgb * (1.0 - metallic) + specular;
         vec3 gi = imageLoad(giCur, ip).rgb;
         lit = direct + alb.rgb * gi * (1.0 - metallic);
         uint mode = U.misc1.y;                                 

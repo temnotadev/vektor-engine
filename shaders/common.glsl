@@ -538,12 +538,17 @@ float ssrBilateralWeight(SsrSurf c, SsrSurf s, float footprintPx) {
 
 #define SSR_F0_DIELECTRIC     0.04   
 #define SSR_ROUGH_FADE_START  0.45   
-
+#define SSR_BLUR_OVERRIDE_OFFSET 2.0
 
 vec3 ssrF0(vec4 mat, vec3 albedo) {
     return mix(vec3(mix(SSR_F0_DIELECTRIC, 1.0, clamp(mat.z, 0.0, 1.0))), albedo, clamp(mat.x, 0.0, 1.0));
 }
 
+float ssrBlurForMaterial(vec4 mat) {
+    return mat.w > SSR_BLUR_OVERRIDE_OFFSET - 0.5
+        ? mat.w - SSR_BLUR_OVERRIDE_OFFSET
+        : U.params3.w;
+}
 
 
 vec3 ssrFresnel(vec3 F0, float NdotV, float roughness) {

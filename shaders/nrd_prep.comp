@@ -88,8 +88,12 @@ void prepareDIHalf(uvec2 px) {
     imageStore(nrdDIHalfNormalRoughness, halfPixel, encodeNormalRoughness(bestNormal, roughness));
     imageStore(nrdDIHalfMotion, halfPixel, vec4(getMotion(bestPixel, bestND), 0.0, 0.0));
 
-    vec4 diffuse = vec4(0.0);
-    vec4 specular = vec4(0.0);
+    vec3 diffuseRadiance = vec3(0.0);
+    vec3 specularRadiance = vec3(0.0);
+    float diffuseHitDist = 0.0;
+    float specularHitDist = 0.0;
+    float diffuseHitCount = 0.0;
+    float specularHitCount = 0.0;
     float sampleCount = 0.0;
     float depthThreshold = max(bestViewZ * 0.02, 0.02);
     for (int y = 0; y < 2; ++y) {
@@ -99,13 +103,28 @@ void prepareDIHalf(uvec2 px) {
             vec4 nd = imageLoad(gND, p);
             if (nd.w <= 0.0 || dot(bestNormal, normalize(nd.xyz)) < 0.9) continue;
             if (abs(getViewZ(p, nd) - bestViewZ) > depthThreshold) continue;
-            diffuse += imageLoad(nrdRawDI, p);
-            specular += imageLoad(directSpec, p);
+            vec4 diffuseSample = imageLoad(nrdRawDI, p);
+            vec4 specularSample = imageLoad(directSpec, p);
+            diffuseRadiance += diffuseSample.rgb;
+            specularRadiance += specularSample.rgb;
+            if (diffuseSample.a < 65504.0) {
+                diffuseHitDist += diffuseSample.a;
+                diffuseHitCount += 1.0;
+            }
+            if (specularSample.a < 65504.0) {
+                specularHitDist += specularSample.a;
+                specularHitCount += 1.0;
+            }
             sampleCount += 1.0;
         }
     }
-    imageStore(nrdDIHalfInput, halfPixel, diffuse / sampleCount);
-    imageStore(nrdDIHalfSpecInput, halfPixel, specular / sampleCount);
+    float invSampleCount = 1.0 / sampleCount;
+    imageStore(nrdDIHalfInput, halfPixel,
+               vec4(diffuseRadiance * invSampleCount,
+                    diffuseHitCount > 0.0 ? diffuseHitDist / diffuseHitCount : 65504.0));
+    imageStore(nrdDIHalfSpecInput, halfPixel,
+               vec4(specularRadiance * invSampleCount,
+                    specularHitCount > 0.0 ? specularHitDist / specularHitCount : 65504.0));
 }
 
 void main() {
