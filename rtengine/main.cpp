@@ -1049,6 +1049,9 @@ int activeDlssMode = 0;
     Image resInit = createImage(renderW, renderH, U32, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     Image resT[2] = {createImage(renderW, renderH, U32), createImage(renderW, renderH, U32)};
     Image resSpatial = createImage(renderW, renderH, U32);
+    Image resInitS = createImage(renderW, renderH, U32, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    Image resTS[2] = {createImage(renderW, renderH, U32), createImage(renderW, renderH, U32)};
+    Image resSpatialS = createImage(renderW, renderH, U32);
     Image gi[2] = {createImage(renderW, renderH, F16), createImage(renderW, renderH, F16)};
     Image dirAcc[2] = {createImage(renderW, renderH, F16), createImage(renderW, renderH, F16)};
     Image lit[2] = {createImage(renderW, renderH, F16), createImage(renderW, renderH, F16)};
@@ -1079,7 +1082,8 @@ int activeDlssMode = 0;
     if (dlssActive) dlssOutput = createImage(W, H, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 #endif
     std::vector<VkImage> allImages = {gND[0].img, gND[1].img, gAlbedo.img, gMaterial.img, directSpec.img, resInit.img, resT[0].img, resT[1].img,
-                                      resSpatial.img, gi[0].img, gi[1].img, dirAcc[0].img, dirAcc[1].img, lit[0].img, lit[1].img,
+                                      resSpatial.img, resInitS.img, resTS[0].img, resTS[1].img, resSpatialS.img,
+                                      gi[0].img, gi[1].img, dirAcc[0].img, dirAcc[1].img, lit[0].img, lit[1].img,
                                       nrdRawDI.img, nrdRawGI.img, nrdDIInput.img, nrdGIInput.img, nrdMotion.img,
                                       nrdNormalRoughness.img, nrdViewZ.img, nrdDIOutput.img, nrdGIOutput.img, nrdSpecOutput.img,
                                       nrdDIHalfInput.img, nrdDIHalfSpecInput.img, nrdDIHalfMotion.img, nrdDIHalfNormalRoughness.img,
@@ -1108,8 +1112,8 @@ int activeDlssMode = 0;
     }
 
     
-    const uint32_t NB = 51;   
-    auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 50; };
+    const uint32_t NB = 55;
+    auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 54; };
     std::array<VkDescriptorSetLayoutBinding, NB> lb{};
     for (uint32_t i = 0; i < NB; ++i) {
         lb[i].binding = i; lb[i].descriptorCount = 1; lb[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -1124,7 +1128,7 @@ int activeDlssMode = 0;
     VK(vkCreateDescriptorSetLayout(g_dev, &dli, nullptr, &dsl));
 
     std::array<VkDescriptorPoolSize, 5> dps = {{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 40}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 160},
+                                                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 40}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 192},
                                                 {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}}};
     VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpi.maxSets = 4; dpi.poolSizeCount = (uint32_t)dps.size(); dpi.pPoolSizes = dps.data();
@@ -1156,11 +1160,14 @@ int activeDlssMode = 0;
         bufInfo[21] = {cacheOffBuf.buf, 0, VK_WHOLE_SIZE};
         bufInfo[22] = {cellBuf.buf, 0, VK_WHOLE_SIZE};
         bufInfo[25] = {lightBvhBuf.buf, 0, VK_WHOLE_SIZE};
-        bufInfo[50] = {uiBuf.buf, 0, VK_WHOLE_SIZE};
+        bufInfo[54] = {uiBuf.buf, 0, VK_WHOLE_SIZE};
         VkImageView views[14] = {gND[cur].view, gND[prev].view, gAlbedo.view, resInit.view, resT[cur].view, resT[prev].view,
                                  resSpatial.view, gi[cur].view, gi[prev].view, finalImg.view, dirAcc[cur].view, dirAcc[prev].view, lit[cur].view, lit[prev].view};
         VkDescriptorImageInfo imgInfo[14];
         for (int i = 0; i < 14; ++i) imgInfo[i] = {VK_NULL_HANDLE, views[i], VK_IMAGE_LAYOUT_GENERAL};
+        VkImageView specViews[4] = {resInitS.view, resTS[cur].view, resTS[prev].view, resSpatialS.view};
+        VkDescriptorImageInfo specImgInfo[4];
+        for (int i = 0; i < 4; ++i) specImgInfo[i] = {VK_NULL_HANDLE, specViews[i], VK_IMAGE_LAYOUT_GENERAL};
         VkImageView nrdViews[9] = {nrdRawDI.view, nrdRawGI.view, nrdDIInput.view, nrdGIInput.view, nrdMotion.view,
                                    nrdNormalRoughness.view, nrdViewZ.view, nrdDIOutput.view, nrdGIOutput.view};
         VkDescriptorImageInfo nrdImgInfo[9];
@@ -1195,6 +1202,7 @@ int activeDlssMode = 0;
                 else if (i == 18) w[i].pImageInfo = &texInfo;
                 else if (i == 35) w[i].pImageInfo = &materialInfo;
                 else if (i == 36) w[i].pImageInfo = &directSpecInfo;
+                else if (i >= 50 && i <= 53) w[i].pImageInfo = &specImgInfo[i - 50];
                 else if (i == 44 || i == 45) w[i].pImageInfo = &ssrHalfInfo;   
                 else if (i == 46) w[i].pImageInfo = &ssrRawInfo;
                 else if (i == 47) w[i].pImageInfo = &ssrTmpInfo;
@@ -1225,6 +1233,17 @@ int activeDlssMode = 0;
         cpci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
         cpci.layout = playout;
         VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipes[i]));
+        vkDestroyShaderModule(g_dev, m, nullptr);
+    }
+    const char* specShaderFiles[1] = {"di_spatial_spec.comp.spv"};
+    VkPipeline specPipes[1];
+    for (int i = 0; i < 1; ++i) {
+        VkShaderModule m = loadShader(shaderDir / specShaderFiles[i]);
+        VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        cpci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+                      VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+        cpci.layout = playout;
+        VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &cpci, nullptr, &specPipes[i]));
         vkDestroyShaderModule(g_dev, m, nullptr);
     }
     VkShaderModule nrdPrepModule = loadShader(shaderDir / "nrd_prep.comp.spv");
@@ -1841,56 +1860,74 @@ for (auto& nd : bvhNodes)
             else if (i == 6) { if (world.giMode > 0 && cacheBudget > 0) vkCmdDispatch(cmd, (cacheBudget + 63) / 64, 1, 1); }   
             else vkCmdDispatch(cmd, gx, gy, 1);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
-            if (i == 5 && lightMode == SOLARI_DI_MODE) {
-                VkImage images[] = {resInit.img, resT[frame & 1].img};
-                VkAccessFlags copySrcAccess[] = {
-                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
-                };
-                VkAccessFlags copyDstAccess[] = {
-                    VK_ACCESS_TRANSFER_READ_BIT,
-                    VK_ACCESS_TRANSFER_WRITE_BIT
-                };
-                VkImageMemoryBarrier toCopy[2]{};
-                for (uint32_t j = 0; j < 2; ++j) {
-                    toCopy[j].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                    toCopy[j].srcAccessMask = copySrcAccess[j];
-                    toCopy[j].dstAccessMask = copyDstAccess[j];
-                    toCopy[j].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-                    toCopy[j].newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                    toCopy[j].srcQueueFamilyIndex = toCopy[j].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                    toCopy[j].image = images[j];
-                    toCopy[j].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            if (i == 5) {
+                for (VkPipeline specPipe : specPipes) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, specPipe);
+                    vkCmdDispatch(cmd, gx, gy, 1);
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb,
+                                         0, nullptr, 0, nullptr);
                 }
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-                                     2, toCopy);
+                if (lightMode == SOLARI_DI_MODE) {
+                    VkImage images[] = {resInit.img, resT[frame & 1].img,
+                                        resInitS.img, resTS[frame & 1].img};
+                    VkAccessFlags copySrcAccess[] = {
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                    };
+                    VkAccessFlags copyDstAccess[] = {
+                        VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT
+                    };
+                    VkImageMemoryBarrier toCopy[4]{};
+                    for (uint32_t j = 0; j < 4; ++j) {
+                        toCopy[j].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                        toCopy[j].srcAccessMask = copySrcAccess[j];
+                        toCopy[j].dstAccessMask = copyDstAccess[j];
+                        toCopy[j].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        toCopy[j].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        toCopy[j].srcQueueFamilyIndex = toCopy[j].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        toCopy[j].image = images[j];
+                        toCopy[j].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                    }
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+                                         4, toCopy);
 
-                VkImageCopy historyCopy{};
-                historyCopy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                historyCopy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                historyCopy.extent = {renderW, renderH, 1};
-                vkCmdCopyImage(cmd, resInit.img, VK_IMAGE_LAYOUT_GENERAL,
-                               resT[frame & 1].img, VK_IMAGE_LAYOUT_GENERAL, 1, &historyCopy);
+                    VkImageCopy historyCopy{};
+                    historyCopy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    historyCopy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    historyCopy.extent = {renderW, renderH, 1};
+                    vkCmdCopyImage(cmd, resInit.img, VK_IMAGE_LAYOUT_GENERAL,
+                                   resT[frame & 1].img, VK_IMAGE_LAYOUT_GENERAL, 1, &historyCopy);
+                    vkCmdCopyImage(cmd, resInitS.img, VK_IMAGE_LAYOUT_GENERAL,
+                                   resTS[frame & 1].img, VK_IMAGE_LAYOUT_GENERAL, 1, &historyCopy);
 
-                VkAccessFlags afterCopySrcAccess[] = {
-                    VK_ACCESS_TRANSFER_READ_BIT,
-                    VK_ACCESS_TRANSFER_WRITE_BIT
-                };
-                VkImageMemoryBarrier afterCopy[2]{};
-                for (uint32_t j = 0; j < 2; ++j) {
-                    afterCopy[j].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                    afterCopy[j].srcAccessMask = afterCopySrcAccess[j];
-                    afterCopy[j].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-                    afterCopy[j].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-                    afterCopy[j].newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                    afterCopy[j].srcQueueFamilyIndex = afterCopy[j].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                    afterCopy[j].image = images[j];
-                    afterCopy[j].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                    VkAccessFlags afterCopySrcAccess[] = {
+                        VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT
+                    };
+                    VkImageMemoryBarrier afterCopy[4]{};
+                    for (uint32_t j = 0; j < 4; ++j) {
+                        afterCopy[j].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                        afterCopy[j].srcAccessMask = afterCopySrcAccess[j];
+                        afterCopy[j].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                        afterCopy[j].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        afterCopy[j].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        afterCopy[j].srcQueueFamilyIndex = afterCopy[j].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        afterCopy[j].image = images[j];
+                        afterCopy[j].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                    }
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
+                                         4, afterCopy);
                 }
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-                                     2, afterCopy);
             }
         if (i == 0) runCustom(0);          
         if (i == 8) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, 9);

@@ -39,6 +39,19 @@ foreach ($name in $shaders) {
     }
 }
 
+$specPasses = @("di_spatial")
+foreach ($name in $specPasses) {
+    $src = Join-Path $shaderDir "$name.comp"
+    $dst = Join-Path $outDir "${name}_spec.comp.spv"
+    $log = & $compiler -V --target-env vulkan1.2 -DSPEC_PASS=1 -I"$shaderDir" "$src" -o "$dst" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "FAILED: $name spec pass`n$log"
+        $failed++
+    } else {
+        Write-Output ("OK   {0,-26} {1,8} bytes" -f "${name}_spec.comp.spv", (Get-Item $dst).Length)
+    }
+}
+
 if ($failed -gt 0) { throw "$failed shader(s) failed to compile." }
 
 # Mirror the CMake post-build copy so both Debug and Release exes see fresh SPVs.
@@ -52,4 +65,4 @@ foreach ($cfg in @("Debug", "Release")) {
     Write-Output ("Synced {0} SPVs -> {1}" -f $spvFiles.Count, $target)
 }
 
-Write-Output "Done. $($shaders.Count) shaders compiled successfully."
+Write-Output "Done. $($shaders.Count) shaders and $($specPasses.Count) spec passes compiled successfully."

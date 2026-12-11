@@ -3,6 +3,113 @@
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 
+Res temporalSpecReservoir(ivec2 ip, vec3 p, vec3 n, vec3 viewDir,
+                          float roughness, vec3 f0, uint s) {
+    Res cur = unpackRes(imageLoad(resInitS, ip));
+    if (U.misc2.w != 0u) {
+        float weightSum = 0.0, selectedTarget = 0.0, confidence = 0.0;
+        uint selectedLight = NO_LIGHT;
+        vec2 selectedU = vec2(0.0);
+
+        ivec2 previousPixel;
+        Res previous = emptyRes();
+        vec3 previousPosition = vec3(0.0), previousNormal = vec3(0.0);
+        bool havePrevious = (U.misc0.w & 1u) != 0u && U.misc0.z > 0u &&
+                            reproject(p, previousPixel) && historyValid(previousPixel, p, n);
+        if (havePrevious) {
+            vec4 previousSurface = imageLoad(gNDPrev, previousPixel);
+            previousPosition = previousWorldPos(previousPixel, previousSurface.w);
+            previousNormal = previousSurface.xyz;
+            previous = unpackRes(imageLoad(resTPrevS, previousPixel));
+            if (badf(previous.W) || badf(previous.M)) previous = emptyRes();
+            previous.M = min(previous.M, 8.0);
+            havePrevious = previous.light != NO_LIGHT && previous.W > 0.0 &&
+                           previous.M > 0.0;
+        }
+
+        bool haveCurrent = cur.light != NO_LIGHT && cur.W > 0.0 && cur.M > 0.0;
+        float currentTarget = haveCurrent
+            ? specularTargetPdf(evalLight(cur.light, cur.u, p, n), n, viewDir, roughness, f0)
+            : 0.0;
+        float previousTargetCurrent = havePrevious
+            ? specularTargetPdf(evalLight(previous.light, previous.u, p, n), n, viewDir,
+                                roughness, f0)
+            : 0.0;
+
+        float currentWeight = currentTarget * cur.W;
+        float previousWeight = previousTargetCurrent * previous.W;
+        if (havePrevious && haveCurrent) {
+            vec3 previousView = normalize(U.prevPos.xyz - previousPosition);
+            float currentTargetPrevious = specularTargetPdf(
+                evalLight(cur.light, cur.u, previousPosition, previousNormal),
+                previousNormal, previousView, roughness, f0);
+            float previousTargetPrevious = specularTargetPdf(
+                evalLight(previous.light, previous.u, previousPosition, previousNormal),
+                previousNormal, previousView, roughness, f0);
+            currentWeight *= balanceHeuristic(cur.M * currentTarget,
+                                              previous.M * currentTargetPrevious);
+            previousWeight *= balanceHeuristic(previous.M * previousTargetPrevious,
+                                               cur.M * previousTargetCurrent);
+        }
+
+        if (haveCurrent) {
+            resUpdate(weightSum, selectedLight, selectedU, selectedTarget,
+                      cur.light, cur.u, currentTarget, currentWeight, s);
+            confidence += cur.M;
+        }
+        if (havePrevious) {
+            resUpdate(weightSum, selectedLight, selectedU, selectedTarget,
+                      previous.light, previous.u, previousTargetCurrent, previousWeight, s);
+            confidence += previous.M;
+        }
+
+        Res result = Res(selectedLight, selectedU, 0.0, confidence);
+        result.W = selectedTarget > 0.0 ? weightSum / selectedTarget : 0.0;
+        if (badf(result.W) || badf(result.M) || badf(weightSum)) result = emptyRes();
+        return result;
+    }
+
+    float weightSum = 0.0, selectedTarget = 0.0, sampleCount = 0.0;
+    uint selectedLight = NO_LIGHT;
+    vec2 selectedU = vec2(0.0);
+    if (cur.light != NO_LIGHT) {
+        float target = specularTargetPdf(evalLight(cur.light, cur.u, p, n),
+                                         n, viewDir, roughness, f0);
+        resUpdate(weightSum, selectedLight, selectedU, selectedTarget,
+                  cur.light, cur.u, target, target * cur.W * cur.M, s);
+        sampleCount += cur.M;
+    }
+
+    if ((U.misc0.w & 1u) != 0u && U.misc0.z > 0u) {
+        ivec2 previousPixel;
+        if (reproject(p, previousPixel) && historyValid(previousPixel, p, n)) {
+            Res previous = unpackRes(imageLoad(resTPrevS, previousPixel));
+            if (badf(previous.W) || badf(previous.M)) previous = emptyRes();
+            previous.M = min(previous.M, 8.0);
+            if (previous.light != NO_LIGHT && previous.M > 0.0) {
+                float target = specularTargetPdf(evalLight(previous.light, previous.u, p, n),
+                                                 n, viewDir, roughness, f0);
+                resUpdate(weightSum, selectedLight, selectedU, selectedTarget,
+                          previous.light, previous.u, target,
+                          target * previous.W * previous.M, s);
+                sampleCount += previous.M;
+            }
+        }
+    }
+
+    Res result = Res(selectedLight, selectedU, 0.0, sampleCount);
+    result.W = selectedTarget > 0.0 && sampleCount > 0.0
+        ? weightSum / (sampleCount * selectedTarget)
+        : 0.0;
+    if (result.light != NO_LIGHT && result.W > 0.0) {
+        LightEval selected = evalLight(result.light, result.u, p, n);
+        if (occluded(p + n * RAY_EPS, selected.wi, selected.dist - 2.0 * RAY_EPS)) {
+            result.W = 0.0;
+        }
+    }
+    if (badf(result.W) || badf(result.M) || badf(weightSum)) result = emptyRes();
+    return result;
+}
 
 void main() {
     uvec2 px = gl_GlobalInvocationID.xy;
@@ -11,10 +118,22 @@ void main() {
 
     vec4 nd  = imageLoad(gND, ip);
     Res  cur = unpackRes(imageLoad(resInit, ip));
-    if (nd.w <= 0.0) { imageStore(resTCur, ip, packRes(cur)); return; }
+    if (nd.w <= 0.0) {
+        imageStore(resTCur, ip, packRes(cur));
+        imageStore(resTCurS, ip, packRes(emptyRes()));
+        return;
+    }
 
     vec3 n = nd.xyz;
     vec3 p = worldPos(px, nd.w);
+    vec4 mat = imageLoad(gMaterial, ip);
+    vec4 alb = imageLoad(gAlbedo, ip);
+    vec3 viewDir = normalize(U.camPos.xyz - p);
+    float roughness = max(1.0 - mat.y, 0.045);
+    vec3 f0 = mix(vec3(0.04), alb.rgb, clamp(mat.x, 0.0, 1.0));
+    Res specTemporal = temporalSpecReservoir(
+        ip, p, n, viewDir, roughness, f0, seedFor(px, U.misc0.z, 3u));
+    imageStore(resTCurS, ip, packRes(specTemporal));
     uint s = seedFor(px, U.misc0.z, 3u);
 
     if (U.misc2.w != 0u) {
@@ -48,9 +167,12 @@ void main() {
         float currentWeight = currentTarget * cur.W;
         float previousWeight = previousTargetCurrent * previousReservoir.W;
         if (havePrevious && haveCurrent) {
-            float currentTargetPrevious = targetPdf(previousPosition, previousNormal, cur.light, cur.u);
-            float previousTargetPrevious = targetPdf(previousPosition, previousNormal,
-                                                      previousReservoir.light, previousReservoir.u);
+            vec3 previousView = normalize(U.prevPos.xyz - previousPosition);
+            float currentTargetPrevious = targetPdfAt(previousPosition, previousNormal,
+                                                       previousView, cur.light, cur.u);
+            float previousTargetPrevious = targetPdfAt(previousPosition, previousNormal,
+                                                         previousView, previousReservoir.light,
+                                                         previousReservoir.u);
             currentWeight *= balanceHeuristic(cur.M * currentTarget,
                                               previousReservoir.M * currentTargetPrevious);
             previousWeight *= balanceHeuristic(previousReservoir.M * previousTargetPrevious,
@@ -98,7 +220,7 @@ void main() {
             if (badf(prev.W) || badf(prev.M)) prev = emptyRes();
             
             
-            prev.M = min(prev.M, U.params2.z); 
+            prev.M = min(prev.M, U.params2.z);
             
             if (prev.light != NO_LIGHT && prev.M > 0.0) {
                 float ph = targetPdf(p, n, prev.light, prev.u);

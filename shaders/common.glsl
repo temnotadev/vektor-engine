@@ -59,6 +59,19 @@ layout(set = 0, binding = 7,  rgba32ui) uniform uimage2D resInit;
 layout(set = 0, binding = 8,  rgba32ui) uniform uimage2D resTCur;    
 layout(set = 0, binding = 9,  rgba32ui) uniform uimage2D resTPrev;
 layout(set = 0, binding = 10, rgba32ui) uniform uimage2D resSpatial; 
+layout(set = 0, binding = 50, rgba32ui) uniform uimage2D resInitS;
+layout(set = 0, binding = 51, rgba32ui) uniform uimage2D resTCurS;
+layout(set = 0, binding = 52, rgba32ui) uniform uimage2D resTPrevS;
+layout(set = 0, binding = 53, rgba32ui) uniform uimage2D resSpatialS;
+#ifdef SPEC_PASS
+#define resInit resInitS
+#define resTCur resTCurS
+#define resTPrev resTPrevS
+#define resSpatial resSpatialS
+vec3 gV;
+float gRough;
+vec3 gF0;
+#endif
 layout(set = 0, binding = 11, rgba16f)  uniform image2D  giCur;      
 layout(set = 0, binding = 12, rgba16f)  uniform image2D  giPrev;
 layout(set = 0, binding = 13, rgba8)    uniform image2D  finalImg;
@@ -317,7 +330,55 @@ LightEval evalLight(uint li, vec2 u, vec3 p, vec3 n) {
     return e;
 }
 
-float targetPdf(vec3 p, vec3 n, uint li, vec2 u) { return luminance(evalLight(li, u, p, n).f); }
+vec3 ggxTimesCos(vec3 n, vec3 v, vec3 wi, float roughness, vec3 f0) {
+    float noL = max(dot(n, wi), 0.0);
+    if (noL <= 0.0) return vec3(0.0);
+
+    float noV = max(dot(n, v), 1e-4);
+    vec3 h = normalize(wi + v);
+    float noH = max(dot(n, h), 0.0);
+    float voH = max(dot(v, h), 0.0);
+    float alpha = roughness * roughness;
+    float alpha2 = alpha * alpha;
+    float denom = noH * noH * (alpha2 - 1.0) + 1.0;
+    float D = alpha2 / max(PI * denom * denom, 1e-6);
+    float gv = 2.0 * noV / (noV + sqrt(alpha2 + (1.0 - alpha2) * noV * noV));
+    float gl = 2.0 * noL / (noL + sqrt(alpha2 + (1.0 - alpha2) * noL * noL));
+    vec3 F = f0 + (1.0 - f0) * pow(1.0 - voH, 5.0);
+    return D * gv * gl * F / max(4.0 * noV, 1e-5);
+}
+
+float specularTargetPdf(LightEval e, vec3 n, vec3 v, float roughness, vec3 f0) {
+    float noL = max(dot(n, e.wi), 1e-4);
+    return luminance(e.f / noL *
+                     ggxTimesCos(n, v, e.wi, max(roughness, 0.12), f0));
+}
+
+float targetPdfForSurface(vec3 p, vec3 n, vec3 v, float roughness, vec3 f0,
+                          uint li, vec2 u) {
+    LightEval e = evalLight(li, u, p, n);
+#ifdef SPEC_PASS
+    return specularTargetPdf(e, n, v, roughness, f0);
+#else
+    return luminance(e.f);
+#endif
+}
+
+float targetPdfAt(vec3 p, vec3 n, vec3 v, uint li, vec2 u) {
+#ifdef SPEC_PASS
+    return targetPdfForSurface(p, n, v, gRough, gF0, li, u);
+#else
+    return targetPdfForSurface(p, n, v, 0.0, vec3(0.0), li, u);
+#endif
+}
+
+float targetPdf(vec3 p, vec3 n, uint li, vec2 u) {
+#ifdef SPEC_PASS
+    return targetPdfAt(p, n, gV, li, u);
+#else
+    return luminance(evalLight(li, u, p, n).f);
+#endif
+}
 
 
 

@@ -25,7 +25,7 @@ const uint UI_FONT_GLYPH_COUNT = 95u;
 const uint UI_FONT_WIDTH = 48u;
 const uint UI_FONT_HEIGHT = 48u;
 const uint UI_FONT_WORDS_PER_ROW = 12u;
-layout(set = 0, binding = 50, std430) readonly buffer UiBuffer {
+layout(set = 0, binding = 54, std430) readonly buffer UiBuffer {
     uint uiCount;
     uint uiFontEnabled;
     uint uiPadding1;

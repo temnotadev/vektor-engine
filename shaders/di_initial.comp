@@ -10,16 +10,28 @@ void main() {
     ivec2 ip = ivec2(px);
 
     vec4 nd = imageLoad(gND, ip);
-    if (nd.w <= 0.0) { imageStore(resInit, ip, packRes(emptyRes())); return; }
+    if (nd.w <= 0.0) {
+        imageStore(resInit, ip, packRes(emptyRes()));
+        imageStore(resInitS, ip, packRes(emptyRes()));
+        return;
+    }
 
     vec3 n = nd.xyz;
     vec3 p = worldPos(px, nd.w);
+    vec4 mat = imageLoad(gMaterial, ip);
+    vec4 alb = imageLoad(gAlbedo, ip);
+    vec3 viewDir = normalize(U.camPos.xyz - p);
+    float roughness = max(1.0 - mat.y, 0.045);
+    vec3 f0 = mix(vec3(0.04), alb.rgb, clamp(mat.x, 0.0, 1.0));
     uint s = seedFor(px, U.misc0.z, 1u);
 
     uint  M = U.misc1.w;
     float wsum = 0.0, selP = 0.0;
     uint  selTri = NO_LIGHT;
     vec2  selB = vec2(0.0);
+    float specWsum = 0.0, specSelP = 0.0;
+    uint  specSelTri = NO_LIGHT;
+    vec2  specSelB = vec2(0.0);
 
     uint tile = tileOf(px);
     for (uint i = 0u; i < M; ++i) {
@@ -28,13 +40,15 @@ void main() {
         if (P <= 0.0) continue;
         vec2 u = sampleU(s);
         LightEval e = evalLight(li, u, p, n);
-        float ph = luminance(e.f);
-        
-        
-        float w = ph / (P * e.pdf);
-        w = min(w, 1000.0); 
-        
-        resUpdate(wsum, selTri, selB, selP, li, u, ph, w, s);
+        float diffuseTarget = luminance(e.f);
+        float diffuseWeight = min(diffuseTarget / (P * e.pdf), 1000.0);
+        uint specSelectionSeed = s;
+        resUpdate(wsum, selTri, selB, selP, li, u, diffuseTarget, diffuseWeight, s);
+
+        float specTarget = specularTargetPdf(e, n, viewDir, roughness, f0);
+        float specWeight = specTarget / (P * e.pdf);
+        resUpdate(specWsum, specSelTri, specSelB, specSelP, li, u, specTarget,
+                  specWeight, specSelectionSeed);
     }
 
     Res r;
@@ -43,4 +57,16 @@ void main() {
 
     if (badf(r.W) || badf(r.M) || badf(wsum)) r = emptyRes();
     imageStore(resInit, ip, packRes(r));
+
+    Res specReservoir;
+    specReservoir.light = specSelTri;
+    specReservoir.u = specSelB;
+    specReservoir.M = U.misc2.w != 0u ? 1.0 : float(M);
+    specReservoir.W = specSelP > 0.0
+        ? specWsum / (float(M) * specSelP)
+        : 0.0;
+    if (badf(specReservoir.W) || badf(specReservoir.M) || badf(specWsum)) {
+        specReservoir = emptyRes();
+    }
+    imageStore(resInitS, ip, packRes(specReservoir));
 }

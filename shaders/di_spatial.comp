@@ -20,24 +20,73 @@ void main() {
 
     vec3 n = nd.xyz;
     vec3 p = worldPos(px, nd.w);
+#ifdef SPEC_PASS
+    vec4 mat = imageLoad(gMaterial, ip);
+    vec4 alb = imageLoad(gAlbedo, ip);
+    gV = normalize(U.camPos.xyz - p);
+    gRough = max(1.0 - mat.y, 0.045);
+    gF0 = mix(vec3(0.04), alb.rgb, clamp(mat.x, 0.0, 1.0));
+#endif
+#ifdef SPEC_PASS
     uint s = seedFor(px, U.misc0.z, 4u);
+    uint neighborSeed = seedFor(px, U.misc0.z, 5u);
+#else
+    uint s = seedFor(px, U.misc0.z, 4u);
+#endif
 
     if (U.misc2.w != 0u) {
         Res solarReservoir = c;
-        if ((U.misc0.w & 2u) != 0u) {
-            for (int i = 0; i < 5; ++i) {
+        bool haveCurrent = solarReservoir.light != NO_LIGHT &&
+                           solarReservoir.W > 0.0 && solarReservoir.M > 0.0;
+        float currentTarget = 0.0;
+        bool currentTargetReady = false;
+        float solarRadius = 30.0;
+#ifdef SPEC_PASS
+        solarRadius *= clamp(gRough * 2.0, 0.0, 1.0);
+#endif
+        if ((U.misc0.w & 2u) != 0u
+#ifdef SPEC_PASS
+            && gRough >= 0.08
+#endif
+        ) {
+#ifdef SPEC_PASS
+            const int SOLAR_NEIGHBORS = 2;
+#else
+            const int SOLAR_NEIGHBORS = 4;
+#endif
+            for (int i = 0; i < SOLAR_NEIGHBORS; ++i) {
+#ifdef SPEC_PASS
+                float angle = 6.28318530718 * rnd(neighborSeed);
+                float distance = solarRadius * sqrt(rnd(neighborSeed));
+#else
                 float angle = 6.28318530718 * rnd(s);
-                float distance = 30.0 * sqrt(rnd(s));
+                float distance = solarRadius * sqrt(rnd(s));
+#endif
                 ivec2 q = ip + ivec2(round(vec2(cos(angle), sin(angle)) * distance));
                 if (q == ip || any(lessThan(q, ivec2(0))) ||
                     any(greaterThanEqual(q, ivec2(U.misc0.xy)))) continue;
 
                 vec4 neighborSurface = imageLoad(gND, q);
-                if (neighborSurface.w <= 0.0 || dot(neighborSurface.xyz, n) < 0.95) continue;
+                if (neighborSurface.w <= 0.0) continue;
+#ifdef SPEC_PASS
+                vec4 neighborMat = imageLoad(gMaterial, q);
+                vec4 neighborAlb = imageLoad(gAlbedo, q);
+                float neighborRough = max(1.0 - neighborMat.y, 0.045);
+                if (abs(neighborRough - gRough) > 0.1 ||
+                    dot(neighborSurface.xyz, n) < mix(0.995, 0.97, gRough)) continue;
+#else
+                if (dot(neighborSurface.xyz, n) < 0.98) continue;
+#endif
 
                 vec3 neighborPosition = worldPos(uvec2(q), neighborSurface.w);
+#ifdef SPEC_PASS
+                vec3 neighborF0 = mix(vec3(0.04), neighborAlb.rgb,
+                                      clamp(neighborMat.x, 0.0, 1.0));
+                vec3 neighborView = normalize(U.camPos.xyz - neighborPosition);
+#endif
                 float depthTolerance = max(4.0 * RAY_EPS,
-                    max(length(p - U.camPos.xyz), length(neighborPosition - U.camPos.xyz)) * U.params2.w);
+                    max(length(p - U.camPos.xyz), length(neighborPosition - U.camPos.xyz)) *
+                        U.params2.w * 0.75);
                 if (abs(dot(neighborPosition - p, n)) > depthTolerance ||
                     abs(dot(neighborPosition - p, neighborSurface.xyz)) > depthTolerance) continue;
 
@@ -45,17 +94,41 @@ void main() {
                 if (neighborReservoir.light == NO_LIGHT || neighborReservoir.W <= 0.0 ||
                     neighborReservoir.M <= 0.0) continue;
 
-                float neighborTargetCurrent = targetPdf(p, n, neighborReservoir.light,
-                                                        neighborReservoir.u);
-                bool haveCurrent = solarReservoir.light != NO_LIGHT &&
-                                   solarReservoir.W > 0.0 && solarReservoir.M > 0.0;
-                float currentTarget = haveCurrent
-                    ? targetPdf(p, n, solarReservoir.light, solarReservoir.u) : 0.0;
-                float neighborTargetNeighbor = targetPdf(neighborPosition, neighborSurface.xyz,
-                                                         neighborReservoir.light, neighborReservoir.u);
-                float currentTargetNeighbor = haveCurrent
-                    ? targetPdf(neighborPosition, neighborSurface.xyz, solarReservoir.light,
-                                solarReservoir.u) : 0.0;
+                if (haveCurrent && !currentTargetReady) {
+                    currentTarget = targetPdf(p, n, solarReservoir.light, solarReservoir.u);
+                    currentTargetReady = true;
+                }
+                bool sameSample = haveCurrent &&
+                                  neighborReservoir.light == solarReservoir.light &&
+                                  all(equal(neighborReservoir.u, solarReservoir.u));
+                float neighborTargetCurrent = sameSample
+                    ? currentTarget
+                    : targetPdf(p, n, neighborReservoir.light, neighborReservoir.u);
+#ifdef SPEC_PASS
+                float neighborTargetNeighbor = 0.0;
+                float currentTargetNeighbor = 0.0;
+                if (haveCurrent) {
+                    neighborTargetNeighbor = targetPdfForSurface(
+                        neighborPosition, neighborSurface.xyz, neighborView, neighborRough,
+                        neighborF0, neighborReservoir.light, neighborReservoir.u);
+                    currentTargetNeighbor = sameSample
+                        ? neighborTargetNeighbor
+                        : targetPdfForSurface(
+                            neighborPosition, neighborSurface.xyz, neighborView, neighborRough,
+                            neighborF0, solarReservoir.light, solarReservoir.u);
+                }
+#else
+                float neighborTargetNeighbor = 0.0;
+                float currentTargetNeighbor = 0.0;
+                if (haveCurrent) {
+                    neighborTargetNeighbor = targetPdf(neighborPosition, neighborSurface.xyz,
+                                                       neighborReservoir.light, neighborReservoir.u);
+                    currentTargetNeighbor = sameSample
+                        ? neighborTargetNeighbor
+                        : targetPdf(neighborPosition, neighborSurface.xyz,
+                                    solarReservoir.light, solarReservoir.u);
+                }
+#endif
 
                 float currentWeight = haveCurrent ? currentTarget * solarReservoir.W : 0.0;
                 float neighborWeight = neighborTargetCurrent * neighborReservoir.W;
@@ -72,18 +145,37 @@ void main() {
                     solarReservoir.light = neighborReservoir.light;
                     solarReservoir.u = neighborReservoir.u;
                     solarReservoir.W = weightSum / neighborTargetCurrent;
+                    currentTarget = neighborTargetCurrent;
+                    currentTargetReady = true;
                 } else {
                     solarReservoir.W = weightSum / currentTarget;
                 }
                 solarReservoir.M = (haveCurrent ? solarReservoir.M : 0.0) +
                                    neighborReservoir.M;
+                haveCurrent = true;
             }
         }
 
         Res historyReservoir = solarReservoir;
         if (solarReservoir.light != NO_LIGHT && solarReservoir.W > 0.0) {
+#ifdef SPEC_PASS
+            Res diffuseReservoir = unpackRes(imageLoad(resSpatial, ip));
+            bool sharesVisibility = diffuseReservoir.light == solarReservoir.light &&
+                                    all(equal(diffuseReservoir.u, solarReservoir.u));
+            bool isOccluded = sharesVisibility
+                ? diffuseReservoir.W <= 0.0
+                : false;
+            if (!sharesVisibility) {
+                LightEval selectedLight = evalLight(solarReservoir.light, solarReservoir.u, p, n);
+                isOccluded = occluded(p + n * RAY_EPS, selectedLight.wi,
+                                      selectedLight.dist - 2.0 * RAY_EPS);
+            }
+#else
             LightEval selectedLight = evalLight(solarReservoir.light, solarReservoir.u, p, n);
-            if (occluded(p + n * RAY_EPS, selectedLight.wi, selectedLight.dist - 2.0 * RAY_EPS)) {
+            bool isOccluded = occluded(p + n * RAY_EPS, selectedLight.wi,
+                                       selectedLight.dist - 2.0 * RAY_EPS);
+#endif
+            if (isOccluded) {
                 solarReservoir.W = 0.0;
             }
         }
@@ -92,6 +184,12 @@ void main() {
         return;
     }
 
+#ifdef SPEC_PASS
+    if (gRough < 0.08) { imageStore(resSpatial, ip, packRes(c)); return; }
+    float radius = U.params.z * clamp(gRough * 2.0, 0.0, 1.0);
+#else
+    float radius = U.params.z;
+#endif
     if ((U.misc0.w & 2u) == 0u) { imageStore(resSpatial, ip, packRes(c)); return; }
 
     float wsum = 0.0, selP = 0.0, M = 0.0;
@@ -104,19 +202,34 @@ void main() {
         M += c.M;
     }
 
-    const int NEIGHBORS = 10;
-    float radius = U.params.z;
+#ifdef SPEC_PASS
+    const int NEIGHBORS = 3;
+#else
+    const int NEIGHBORS = 4;
+#endif
     for (int i = 0; i < NEIGHBORS; ++i) {
+#ifdef SPEC_PASS
+        vec2  o = (vec2(rnd(neighborSeed), rnd(neighborSeed)) * 2.0 - 1.0) * radius;
+#else
         vec2  o = (vec2(rnd(s), rnd(s)) * 2.0 - 1.0) * radius;
+#endif
         ivec2 q = ip + ivec2(round(o));
         if (q == ip || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(U.misc0.xy)))) continue;
 
         vec4 nq = imageLoad(gND, q);
-        if (nq.w <= 0.0 || dot(nq.xyz, n) < 0.95) continue;
+        if (nq.w <= 0.0) continue;
+#ifdef SPEC_PASS
+        float neighborRough = max(1.0 - imageLoad(gMaterial, q).y, 0.045);
+        if (abs(neighborRough - gRough) > 0.1) continue;
+        if (dot(nq.xyz, n) < mix(0.995, 0.97, gRough)) continue;
+#else
+        if (dot(nq.xyz, n) < 0.98) continue;
+#endif
 
         vec3 pq = worldPos(uvec2(q), nq.w);
         float depthTolerance = max(4.0 * RAY_EPS,
-                                   max(length(p - U.camPos.xyz), length(pq - U.camPos.xyz)) * U.params2.w);
+                                   max(length(p - U.camPos.xyz), length(pq - U.camPos.xyz)) *
+                                       U.params2.w * 0.75);
         if (abs(dot(pq - p, n)) > depthTolerance ||
             abs(dot(pq - p, nq.xyz)) > depthTolerance) continue;
 
@@ -134,8 +247,14 @@ void main() {
 
     bool reusedNeighbor = c.W <= 0.0 || r.light != c.light || any(notEqual(r.u, c.u));
     if (reusedNeighbor && r.light != NO_LIGHT && r.W > 0.0) {
+#ifdef SPEC_PASS
         LightEval e = evalLight(r.light, r.u, p, n);
-        if (occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS)) {
+        bool isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
+#else
+        LightEval e = evalLight(r.light, r.u, p, n);
+        bool isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
+#endif
+        if (isOccluded) {
             if (c.light != NO_LIGHT && c.W > 0.0) r = c;
             else r = emptyRes();
         }
