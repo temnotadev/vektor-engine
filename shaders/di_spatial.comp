@@ -50,9 +50,9 @@ void main() {
 #endif
         ) {
 #ifdef SPEC_PASS
-            const int SOLAR_NEIGHBORS = 2;
+            const int SOLAR_NEIGHBORS = 1;
 #else
-            const int SOLAR_NEIGHBORS = 4;
+            const int SOLAR_NEIGHBORS = 2;
 #endif
             for (int i = 0; i < SOLAR_NEIGHBORS; ++i) {
 #ifdef SPEC_PASS
@@ -78,15 +78,15 @@ void main() {
                 if (dot(neighborSurface.xyz, n) < 0.98) continue;
 #endif
 
-                vec3 neighborPosition = worldPos(uvec2(q), neighborSurface.w);
+                vec3 neighborDirection = primaryDir(uvec2(q));
+                vec3 neighborPosition = U.camPos.xyz + neighborDirection * neighborSurface.w;
 #ifdef SPEC_PASS
                 vec3 neighborF0 = mix(vec3(0.04), neighborAlb.rgb,
                                       clamp(neighborMat.x, 0.0, 1.0));
-                vec3 neighborView = normalize(U.camPos.xyz - neighborPosition);
+                vec3 neighborView = -neighborDirection;
 #endif
                 float depthTolerance = max(4.0 * RAY_EPS,
-                    max(length(p - U.camPos.xyz), length(neighborPosition - U.camPos.xyz)) *
-                        U.params2.w * 0.75);
+                    max(nd.w, neighborSurface.w) * U.params2.w * 0.75);
                 if (abs(dot(neighborPosition - p, n)) > depthTolerance ||
                     abs(dot(neighborPosition - p, neighborSurface.xyz)) > depthTolerance) continue;
 
@@ -203,9 +203,9 @@ void main() {
     }
 
 #ifdef SPEC_PASS
-    const int NEIGHBORS = 3;
+    const int NEIGHBORS = 2;
 #else
-    const int NEIGHBORS = 4;
+    const int NEIGHBORS = 2;
 #endif
     for (int i = 0; i < NEIGHBORS; ++i) {
 #ifdef SPEC_PASS
@@ -228,8 +228,7 @@ void main() {
 
         vec3 pq = worldPos(uvec2(q), nq.w);
         float depthTolerance = max(4.0 * RAY_EPS,
-                                   max(length(p - U.camPos.xyz), length(pq - U.camPos.xyz)) *
-                                       U.params2.w * 0.75);
+                                   max(nd.w, nq.w) * U.params2.w * 0.75);
         if (abs(dot(pq - p, n)) > depthTolerance ||
             abs(dot(pq - p, nq.xyz)) > depthTolerance) continue;
 
