@@ -69,27 +69,27 @@ void main() {
                 vec4 neighborSurface = imageLoad(gND, q);
                 if (neighborSurface.w <= 0.0) continue;
 #ifdef SPEC_PASS
-                vec4 neighborMat = imageLoad(gMaterial, q);
-                vec4 neighborAlb = imageLoad(gAlbedo, q);
-                float neighborRough = max(1.0 - neighborMat.y, 0.045);
-                if (abs(neighborRough - gRough) > 0.1 ||
-                    dot(neighborSurface.xyz, n) < mix(0.995, 0.97, gRough)) continue;
+                if (dot(neighborSurface.xyz, n) < mix(0.995, 0.97, gRough)) continue;
 #else
                 if (dot(neighborSurface.xyz, n) < 0.98) continue;
 #endif
 
                 vec3 neighborDirection = primaryDir(uvec2(q));
                 vec3 neighborPosition = U.camPos.xyz + neighborDirection * neighborSurface.w;
-#ifdef SPEC_PASS
-                vec3 neighborF0 = mix(vec3(0.04), neighborAlb.rgb,
-                                      clamp(neighborMat.x, 0.0, 1.0));
-                vec3 neighborView = -neighborDirection;
-#endif
                 float depthTolerance = max(4.0 * RAY_EPS,
                     max(nd.w, neighborSurface.w) * U.params2.w * 0.75);
                 if (abs(dot(neighborPosition - p, n)) > depthTolerance ||
                     abs(dot(neighborPosition - p, neighborSurface.xyz)) > depthTolerance) continue;
 
+#ifdef SPEC_PASS
+                vec4 neighborMat = imageLoad(gMaterial, q);
+                float neighborRough = max(1.0 - neighborMat.y, 0.045);
+                if (abs(neighborRough - gRough) > 0.1) continue;
+                vec4 neighborAlb = imageLoad(gAlbedo, q);
+                vec3 neighborF0 = mix(vec3(0.04), neighborAlb.rgb,
+                                      clamp(neighborMat.x, 0.0, 1.0));
+                vec3 neighborView = -neighborDirection;
+#endif
                 Res neighborReservoir = unpackRes(imageLoad(resTCur, q));
                 if (neighborReservoir.light == NO_LIGHT || neighborReservoir.W <= 0.0 ||
                     neighborReservoir.M <= 0.0) continue;
@@ -159,7 +159,7 @@ void main() {
         Res historyReservoir = solarReservoir;
         if (solarReservoir.light != NO_LIGHT && solarReservoir.W > 0.0) {
 #ifdef SPEC_PASS
-            Res diffuseReservoir = unpackRes(imageLoad(resSpatial, ip));
+            Res diffuseReservoir = unpackRes(imageLoad(resSpatialDiffuse, ip));
             bool sharesVisibility = diffuseReservoir.light == solarReservoir.light &&
                                     all(equal(diffuseReservoir.u, solarReservoir.u));
             bool isOccluded = sharesVisibility
@@ -219,8 +219,6 @@ void main() {
         vec4 nq = imageLoad(gND, q);
         if (nq.w <= 0.0) continue;
 #ifdef SPEC_PASS
-        float neighborRough = max(1.0 - imageLoad(gMaterial, q).y, 0.045);
-        if (abs(neighborRough - gRough) > 0.1) continue;
         if (dot(nq.xyz, n) < mix(0.995, 0.97, gRough)) continue;
 #else
         if (dot(nq.xyz, n) < 0.98) continue;
@@ -231,6 +229,11 @@ void main() {
                                    max(nd.w, nq.w) * U.params2.w * 0.75);
         if (abs(dot(pq - p, n)) > depthTolerance ||
             abs(dot(pq - p, nq.xyz)) > depthTolerance) continue;
+
+#ifdef SPEC_PASS
+        float neighborRough = max(1.0 - imageLoad(gMaterial, q).y, 0.045);
+        if (abs(neighborRough - gRough) > 0.1) continue;
+#endif
 
         Res rq = unpackRes(imageLoad(resTCur, q));
         if (rq.light == NO_LIGHT || rq.M <= 0.0) continue;
@@ -247,8 +250,14 @@ void main() {
     bool reusedNeighbor = c.W <= 0.0 || r.light != c.light || any(notEqual(r.u, c.u));
     if (reusedNeighbor && r.light != NO_LIGHT && r.W > 0.0) {
 #ifdef SPEC_PASS
-        LightEval e = evalLight(r.light, r.u, p, n);
-        bool isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
+        Res diffuseReservoir = unpackRes(imageLoad(resSpatialDiffuse, ip));
+        bool sharesVisibility = diffuseReservoir.light == r.light &&
+                                all(equal(diffuseReservoir.u, r.u));
+        bool isOccluded = sharesVisibility ? diffuseReservoir.W <= 0.0 : false;
+        if (!sharesVisibility) {
+            LightEval e = evalLight(r.light, r.u, p, n);
+            isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
+        }
 #else
         LightEval e = evalLight(r.light, r.u, p, n);
         bool isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);

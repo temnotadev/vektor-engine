@@ -1789,7 +1789,27 @@ for (auto& nd : bvhNodes)
             }
         }
 
-        
+        // Solar DI writes its history in spatial, so route it directly to the ping-pong target.
+        const uint32_t frameIdx = frame & 1u;
+        const bool solarDi = lightMode == SOLARI_DI_MODE;
+        VkDescriptorImageInfo diReservoirInfos[4] = {
+            {VK_NULL_HANDLE, solarDi ? resT[frameIdx].view : resInit.view, VK_IMAGE_LAYOUT_GENERAL},
+            {VK_NULL_HANDLE, solarDi ? resInit.view : resT[frameIdx].view, VK_IMAGE_LAYOUT_GENERAL},
+            {VK_NULL_HANDLE, solarDi ? resTS[frameIdx].view : resInitS.view, VK_IMAGE_LAYOUT_GENERAL},
+            {VK_NULL_HANDLE, solarDi ? resInitS.view : resTS[frameIdx].view, VK_IMAGE_LAYOUT_GENERAL}
+        };
+        const uint32_t diReservoirBindings[4] = {7, 8, 50, 51};
+        VkWriteDescriptorSet diReservoirWrites[4]{};
+        for (uint32_t i = 0; i < 4; ++i) {
+            diReservoirWrites[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            diReservoirWrites[i].dstSet = sets[frameIdx];
+            diReservoirWrites[i].dstBinding = diReservoirBindings[i];
+            diReservoirWrites[i].descriptorCount = 1;
+            diReservoirWrites[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            diReservoirWrites[i].pImageInfo = &diReservoirInfos[i];
+        }
+        vkUpdateDescriptorSets(g_dev, 4, diReservoirWrites, 0, nullptr);
+
         VK(vkResetCommandBuffer(cmd, 0));
         VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1867,66 +1887,6 @@ for (auto& nd : bvhNodes)
                     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb,
                                          0, nullptr, 0, nullptr);
-                }
-                if (lightMode == SOLARI_DI_MODE) {
-                    VkImage images[] = {resInit.img, resT[frame & 1].img,
-                                        resInitS.img, resTS[frame & 1].img};
-                    VkAccessFlags copySrcAccess[] = {
-                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
-                    };
-                    VkAccessFlags copyDstAccess[] = {
-                        VK_ACCESS_TRANSFER_READ_BIT,
-                        VK_ACCESS_TRANSFER_WRITE_BIT,
-                        VK_ACCESS_TRANSFER_READ_BIT,
-                        VK_ACCESS_TRANSFER_WRITE_BIT
-                    };
-                    VkImageMemoryBarrier toCopy[4]{};
-                    for (uint32_t j = 0; j < 4; ++j) {
-                        toCopy[j].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                        toCopy[j].srcAccessMask = copySrcAccess[j];
-                        toCopy[j].dstAccessMask = copyDstAccess[j];
-                        toCopy[j].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-                        toCopy[j].newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                        toCopy[j].srcQueueFamilyIndex = toCopy[j].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                        toCopy[j].image = images[j];
-                        toCopy[j].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                    }
-                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-                                         4, toCopy);
-
-                    VkImageCopy historyCopy{};
-                    historyCopy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                    historyCopy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                    historyCopy.extent = {renderW, renderH, 1};
-                    vkCmdCopyImage(cmd, resInit.img, VK_IMAGE_LAYOUT_GENERAL,
-                                   resT[frame & 1].img, VK_IMAGE_LAYOUT_GENERAL, 1, &historyCopy);
-                    vkCmdCopyImage(cmd, resInitS.img, VK_IMAGE_LAYOUT_GENERAL,
-                                   resTS[frame & 1].img, VK_IMAGE_LAYOUT_GENERAL, 1, &historyCopy);
-
-                    VkAccessFlags afterCopySrcAccess[] = {
-                        VK_ACCESS_TRANSFER_READ_BIT,
-                        VK_ACCESS_TRANSFER_WRITE_BIT,
-                        VK_ACCESS_TRANSFER_READ_BIT,
-                        VK_ACCESS_TRANSFER_WRITE_BIT
-                    };
-                    VkImageMemoryBarrier afterCopy[4]{};
-                    for (uint32_t j = 0; j < 4; ++j) {
-                        afterCopy[j].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                        afterCopy[j].srcAccessMask = afterCopySrcAccess[j];
-                        afterCopy[j].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-                        afterCopy[j].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-                        afterCopy[j].newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                        afterCopy[j].srcQueueFamilyIndex = afterCopy[j].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                        afterCopy[j].image = images[j];
-                        afterCopy[j].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                    }
-                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-                                         4, afterCopy);
                 }
             }
         if (i == 0) runCustom(0);          

@@ -58,7 +58,11 @@ layout(set = 0, binding = 6,  rgba16f)  uniform image2D  gAlbedo;
 layout(set = 0, binding = 7,  rgba32ui) uniform uimage2D resInit;    
 layout(set = 0, binding = 8,  rgba32ui) uniform uimage2D resTCur;    
 layout(set = 0, binding = 9,  rgba32ui) uniform uimage2D resTPrev;
-layout(set = 0, binding = 10, rgba32ui) uniform uimage2D resSpatial; 
+#ifndef SPEC_PASS
+layout(set = 0, binding = 10, rgba32ui) uniform uimage2D resSpatial;
+#else
+layout(set = 0, binding = 10, rgba32ui) readonly uniform uimage2D resSpatialDiffuse;
+#endif
 layout(set = 0, binding = 50, rgba32ui) uniform uimage2D resInitS;
 layout(set = 0, binding = 51, rgba32ui) uniform uimage2D resTCurS;
 layout(set = 0, binding = 52, rgba32ui) uniform uimage2D resTPrevS;

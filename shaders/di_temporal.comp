@@ -28,12 +28,15 @@ Res temporalSpecReservoir(ivec2 ip, vec3 p, vec3 n, vec3 viewDir,
         }
 
         bool haveCurrent = cur.light != NO_LIGHT && cur.W > 0.0 && cur.M > 0.0;
+        bool sameSample = haveCurrent && havePrevious &&
+                          cur.light == previous.light && all(equal(cur.u, previous.u));
         float currentTarget = haveCurrent
             ? specularTargetPdf(evalLight(cur.light, cur.u, p, n), n, viewDir, roughness, f0)
             : 0.0;
         float previousTargetCurrent = havePrevious
-            ? specularTargetPdf(evalLight(previous.light, previous.u, p, n), n, viewDir,
-                                roughness, f0)
+            ? (sameSample ? currentTarget
+                          : specularTargetPdf(evalLight(previous.light, previous.u, p, n),
+                                              n, viewDir, roughness, f0))
             : 0.0;
 
         float currentWeight = currentTarget * cur.W;
@@ -43,9 +46,11 @@ Res temporalSpecReservoir(ivec2 ip, vec3 p, vec3 n, vec3 viewDir,
             float currentTargetPrevious = specularTargetPdf(
                 evalLight(cur.light, cur.u, previousPosition, previousNormal),
                 previousNormal, previousView, roughness, f0);
-            float previousTargetPrevious = specularTargetPdf(
-                evalLight(previous.light, previous.u, previousPosition, previousNormal),
-                previousNormal, previousView, roughness, f0);
+            float previousTargetPrevious = sameSample
+                ? currentTargetPrevious
+                : specularTargetPdf(
+                    evalLight(previous.light, previous.u, previousPosition, previousNormal),
+                    previousNormal, previousView, roughness, f0);
             currentWeight *= balanceHeuristic(cur.M * currentTarget,
                                               previous.M * currentTargetPrevious);
             previousWeight *= balanceHeuristic(previous.M * previousTargetPrevious,
@@ -160,9 +165,15 @@ void main() {
         }
 
         bool haveCurrent = cur.light != NO_LIGHT && cur.W > 0.0 && cur.M > 0.0;
+        bool sameSample = haveCurrent && havePrevious &&
+                          cur.light == previousReservoir.light &&
+                          all(equal(cur.u, previousReservoir.u));
         float currentTarget = haveCurrent ? targetPdf(p, n, cur.light, cur.u) : 0.0;
         float previousTargetCurrent = havePrevious
-            ? targetPdf(p, n, previousReservoir.light, previousReservoir.u) : 0.0;
+            ? (sameSample ? currentTarget
+                          : targetPdf(p, n, previousReservoir.light,
+                                      previousReservoir.u))
+            : 0.0;
 
         float currentWeight = currentTarget * cur.W;
         float previousWeight = previousTargetCurrent * previousReservoir.W;
@@ -170,9 +181,10 @@ void main() {
             vec3 previousView = normalize(U.prevPos.xyz - previousPosition);
             float currentTargetPrevious = targetPdfAt(previousPosition, previousNormal,
                                                        previousView, cur.light, cur.u);
-            float previousTargetPrevious = targetPdfAt(previousPosition, previousNormal,
-                                                         previousView, previousReservoir.light,
-                                                         previousReservoir.u);
+            float previousTargetPrevious = sameSample
+                ? currentTargetPrevious
+                : targetPdfAt(previousPosition, previousNormal, previousView,
+                              previousReservoir.light, previousReservoir.u);
             currentWeight *= balanceHeuristic(cur.M * currentTarget,
                                               previousReservoir.M * currentTargetPrevious);
             previousWeight *= balanceHeuristic(previousReservoir.M * previousTargetPrevious,
