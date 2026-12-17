@@ -480,6 +480,7 @@ struct FrameUBO {
     float skyHorizon[4];
     float jitter[4];
     float ssrParams[4];   
+    float motionBlurParams[4];
 };
 
 struct Camera { V3 pos{0, 2.5f, 8.5f}; float yaw = 0, pitch = 0; };   
@@ -1077,6 +1078,7 @@ int activeDlssMode = 0;
     Image ssrTmp  = createImage(diW, diH, F16);   
     Image ssrHist[2] = {createImage(diW, diH, F16), createImage(diW, diH, F16)};   
     Image finalImg = createImage(renderW, renderH, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    Image motionBlurImg = createImage(renderW, renderH, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     Image dlssOutput{};
 #ifdef RTENGINE_HAS_DLSS
     if (dlssActive) dlssOutput = createImage(W, H, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -1087,7 +1089,7 @@ int activeDlssMode = 0;
                                       nrdRawDI.img, nrdRawGI.img, nrdDIInput.img, nrdGIInput.img, nrdMotion.img,
                                       nrdNormalRoughness.img, nrdViewZ.img, nrdDIOutput.img, nrdGIOutput.img, nrdSpecOutput.img,
                                       nrdDIHalfInput.img, nrdDIHalfSpecInput.img, nrdDIHalfMotion.img, nrdDIHalfNormalRoughness.img,
-                                      nrdDIHalfViewZ.img, nrdDIHalfOutput.img, nrdDIHalfSpecOutput.img, ssrHalf.img, ssrRaw.img, ssrTmp.img, ssrHist[0].img, ssrHist[1].img, finalImg.img};
+                                      nrdDIHalfViewZ.img, nrdDIHalfOutput.img, nrdDIHalfSpecOutput.img, ssrHalf.img, ssrRaw.img, ssrTmp.img, ssrHist[0].img, ssrHist[1].img, finalImg.img, motionBlurImg.img};
 #ifdef RTENGINE_HAS_DLSS
     if (dlssActive) allImages.push_back(dlssOutput.img);
 #endif
@@ -1112,7 +1114,7 @@ int activeDlssMode = 0;
     }
 
     
-    const uint32_t NB = 55;
+    const uint32_t NB = 56;
     auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 54; };
     std::array<VkDescriptorSetLayoutBinding, NB> lb{};
     for (uint32_t i = 0; i < NB; ++i) {
@@ -1185,6 +1187,7 @@ int activeDlssMode = 0;
         VkDescriptorImageInfo ssrTmpInfo{VK_NULL_HANDLE, ssrTmp.view, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo ssrHistCurInfo{VK_NULL_HANDLE, ssrHist[cur].view, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo ssrHistPrevInfo{VK_NULL_HANDLE, ssrHist[prev].view, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorImageInfo motionBlurInfo{VK_NULL_HANDLE, motionBlurImg.view, VK_IMAGE_LAYOUT_GENERAL};
 
         for (int variant = 0; variant < 2; ++variant) {
             if (variant == 1) {
@@ -1208,6 +1211,7 @@ int activeDlssMode = 0;
                 else if (i == 47) w[i].pImageInfo = &ssrTmpInfo;
                 else if (i == 48) w[i].pImageInfo = &ssrHistCurInfo;
                 else if (i == 49) w[i].pImageInfo = &ssrHistPrevInfo;
+                else if (i == 55) w[i].pImageInfo = &motionBlurInfo;
                 else if (i >= 37) w[i].pImageInfo = &nrdDIHalfImgInfo[i - 37];
                 else if (i >= 26) w[i].pImageInfo = &nrdImgInfo[i - 26];
                 else w[i].pImageInfo = &imgInfo[i <= 13 ? i - 4 : (i <= 17 ? i - 6 : i - 11)];
@@ -1284,6 +1288,15 @@ int activeDlssMode = 0;
         VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &blurInfo, nullptr, &ssrBlurPipe[dir]));
     }
     vkDestroyShaderModule(g_dev, ssrBlurModule, nullptr);
+
+    VkShaderModule motionBlurModule = loadShader(shaderDir / "motion_blur.comp.spv");
+    VkComputePipelineCreateInfo motionBlurPipelineInfo{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    motionBlurPipelineInfo.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT,
+                                    motionBlurModule, "main", nullptr};
+    motionBlurPipelineInfo.layout = playout;
+    VkPipeline motionBlurPipe;
+    VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &motionBlurPipelineInfo, nullptr, &motionBlurPipe));
+    vkDestroyShaderModule(g_dev, motionBlurModule, nullptr);
 
     constexpr nrd::Identifier nrdDIId = 1, nrdGIId = 2;
     const nrd::DenoiserDesc nrdDIDenoiser{nrdDIId, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR};
@@ -1731,6 +1744,7 @@ for (auto& nd : bvhNodes)
                 const bool nrdEnabled = world.denoise > 0.0f;
         u.params3[0] = 2.5f; u.params3[1] = 12.0f; u.params3[2] = world.denoise; u.params3[3] = world.ssrBlur;
         u.ssrParams[0] = world.ssrOpacity; u.ssrParams[1] = world.ssrEdgeFade; u.ssrParams[2] = world.ssrTemporal; u.ssrParams[3] = world.ssrRt;
+        u.motionBlurParams[0] = world.motionBlur; u.motionBlurParams[1] = 24.0f;
         setV(u.skyZenith,  world.skyZenith  * world.skyIntensity);
         setV(u.skyHorizon, world.skyHorizon * world.skyIntensity);                                 
 #ifdef RTENGINE_HAS_DLSS
@@ -1947,12 +1961,23 @@ for (auto& nd : bvhNodes)
     }
     runCustom(1);                          
 
+    if (world.motionBlur > 0.0f) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, motionBlurPipe);
+        VkDescriptorSet motionBlurSet = sets[frame & 1];
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, playout, 0, 1, &motionBlurSet, 0, nullptr);
+        vkCmdDispatch(cmd, gx, gy, 1);
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
 #ifdef RTENGINE_HAS_DLSS
-        VkImage sourceImage = finalImg.img;
+        VkImage sourceImage = world.motionBlur > 0.0f ? motionBlurImg.img : finalImg.img;
+        VkDeviceMemory sourceMemory = world.motionBlur > 0.0f ? motionBlurImg.mem : finalImg.mem;
+        VkImageView sourceView = world.motionBlur > 0.0f ? motionBlurImg.view : finalImg.view;
         uint32_t sourceWidth = renderW, sourceHeight = renderH;
         if (dlssActive) {
-            sl::Resource colorIn{sl::ResourceType::eTex2d, reinterpret_cast<void*>(finalImg.img),
-                                 reinterpret_cast<void*>(finalImg.mem), reinterpret_cast<void*>(finalImg.view),
+            sl::Resource colorIn{sl::ResourceType::eTex2d, reinterpret_cast<void*>(sourceImage),
+                                 reinterpret_cast<void*>(sourceMemory), reinterpret_cast<void*>(sourceView),
                                  VK_IMAGE_LAYOUT_GENERAL};
             sl::Resource colorOut{sl::ResourceType::eTex2d, reinterpret_cast<void*>(dlssOutput.img),
                                   reinterpret_cast<void*>(dlssOutput.mem), reinterpret_cast<void*>(dlssOutput.view),
@@ -2003,7 +2028,7 @@ for (auto& nd : bvhNodes)
             sourceHeight = H;
         }
 #else
-        VkImage sourceImage = finalImg.img;
+        VkImage sourceImage = world.motionBlur > 0.0f ? motionBlurImg.img : finalImg.img;
         uint32_t sourceWidth = renderW, sourceHeight = renderH;
 #endif
 

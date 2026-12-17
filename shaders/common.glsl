@@ -24,7 +24,8 @@ layout(set = 0, binding = 1, std140) uniform FrameUBO {
     vec4  skyZenith;   
     vec4  skyHorizon;  
         vec4  jitter;      
-    vec4  ssrParams;   
+    vec4  ssrParams;
+    vec4  motionBlurParams;
 } U;
 
 struct Tri {

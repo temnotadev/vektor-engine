@@ -1,0 +1,86 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 55, rgba8) uniform image2D motionBlurImg;
+
+bool projectCurrent(vec3 p, out vec2 px) {
+    vec3 v = p - U.camPos.xyz;
+    float z = dot(v, U.camFwd.xyz);
+    if (z <= 1e-4) return false;
+    vec2 ndc = vec2(dot(v, U.camRight.xyz) / (z * dot(U.camRight.xyz, U.camRight.xyz)),
+                    dot(v, U.camUp.xyz) / (z * dot(U.camUp.xyz, U.camUp.xyz)));
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    px = uv * vec2(U.misc0.xy) - U.jitter.xy;
+    return all(greaterThanEqual(px, vec2(0.0))) &&
+           all(lessThan(px, vec2(U.misc0.xy)));
+}
+
+bool projectPrevious(vec3 p, out vec2 px) {
+    vec3 v = p - U.prevPos.xyz;
+    float z = dot(v, U.prevFwd.xyz);
+    if (z <= 1e-4) return false;
+    vec2 ndc = vec2(dot(v, U.prevRight.xyz) / (z * dot(U.prevRight.xyz, U.prevRight.xyz)),
+                    dot(v, U.prevUp.xyz) / (z * dot(U.prevUp.xyz, U.prevUp.xyz)));
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    px = uv * vec2(U.misc0.xy) - U.jitter.zw;
+    return all(greaterThanEqual(px, vec2(0.0))) &&
+           all(lessThan(px, vec2(U.misc0.xy)));
+}
+
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(px, U.misc0.xy))) return;
+    ivec2 ip = ivec2(px);
+    vec4 currentSample = imageLoad(finalImg, ip);
+    vec3 current = currentSample.rgb;
+    vec4 nd = imageLoad(gND, ip);
+
+    if (U.misc0.z == 0u || U.motionBlurParams.x <= 0.0 || nd.w <= 0.0 ||
+        currentSample.a < 0.5) {
+        imageStore(motionBlurImg, ip, vec4(current, 1.0));
+        return;
+    }
+
+    vec3 p = worldPos(px, nd.w);
+    vec3 n = normalize(nd.xyz);
+    vec2 previousPx;
+    if (!projectPrevious(p, previousPx)) {
+        imageStore(motionBlurImg, ip, vec4(current, 1.0));
+        return;
+    }
+
+    vec2 currentPx = vec2(px) + 0.5;
+    vec2 velocity = previousPx - currentPx;
+    ivec2 previousIp = ivec2(floor(previousPx));
+    if (historyValid(previousIp, p, n)) {
+        float previousDepth = imageLoad(gNDPrev, previousIp).w;
+        vec3 previousP = previousWorldPos(previousIp, previousDepth);
+        vec2 previousObjectPx;
+        if (projectCurrent(previousP, previousObjectPx))
+            velocity += previousObjectPx - currentPx;
+    }
+
+    float speed = length(velocity);
+    float maxSpeed = max(U.motionBlurParams.y, 1.0);
+    if (speed <= 0.25) {
+        imageStore(motionBlurImg, ip, vec4(current, 1.0));
+        return;
+    }
+    velocity *= U.motionBlurParams.x * min(1.0, maxSpeed / speed);
+
+    vec3 sum = current;
+    float weight = 1.0;
+    const float offsets[4] = float[4](-0.5, -0.25, 0.25, 0.5);
+    for (int i = 0; i < 4; ++i) {
+        vec2 samplePx = currentPx + velocity * offsets[i];
+        ivec2 sampleIp = ivec2(floor(samplePx));
+        if (all(greaterThanEqual(sampleIp, ivec2(0))) &&
+            all(lessThan(sampleIp, ivec2(U.misc0.xy)))) {
+            sum += imageLoad(finalImg, sampleIp).rgb;
+            weight += 1.0;
+        }
+    }
+    imageStore(motionBlurImg, ip, vec4(sum / weight, 1.0));
+}

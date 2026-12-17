@@ -212,6 +212,7 @@ void main() {
 
     vec2 screenSize = vec2(U.misc0.xy);
     vec2 screenPx = vec2(px) + 0.5;
+    bool uiPixel = false;
     for (uint i = 0u; i < uiCount; ++i) {
         if (uiElements[i].meta.y == 0u || uiElements[i].color.a <= 0.0) continue;
         vec4 rect = uiElements[i].rect;
@@ -219,8 +220,10 @@ void main() {
         if (uiElements[i].meta.x == 0u) {
             vec2 lo = rect.xy * screenSize;
             vec2 hi = (rect.xy + rect.zw) * screenSize;
-            if (all(greaterThanEqual(screenPx, lo)) && all(lessThan(screenPx, hi)))
+            if (all(greaterThanEqual(screenPx, lo)) && all(lessThan(screenPx, hi))) {
                 color = mix(color, elementColor.rgb, elementColor.a);
+                uiPixel = true;
+            }
             continue;
         }
 
@@ -258,8 +261,10 @@ void main() {
                     }
                 }
             }
-            if (coverage > 0.0)
+            if (coverage > 0.0) {
                 color = mix(color, elementColor.rgb, elementColor.a * coverage);
+                uiPixel = true;
+            }
         } else {
             float cellSize = max(textHeightPx / 7.0, 1.0);
             vec2 local = (screenPx - textLo) / cellSize;
@@ -270,9 +275,11 @@ void main() {
             int glyphColumn = column % 6;
             if (glyphColumn >= 5 || charIndex >= uiElements[i].meta.z) continue;
             uint bits = uiGlyphRow(uiElements[i].chars[charIndex], row);
-            if (((bits >> uint(4 - glyphColumn)) & 1u) != 0u)
+            if (((bits >> uint(4 - glyphColumn)) & 1u) != 0u) {
                 color = mix(color, elementColor.rgb, elementColor.a);
+                uiPixel = true;
+            }
         }
     }
-    imageStore(finalImg, ip, vec4(color, 1.0));
+    imageStore(finalImg, ip, vec4(color, uiPixel ? 0.0 : 1.0));
 }

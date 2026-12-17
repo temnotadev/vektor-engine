@@ -457,6 +457,7 @@ struct World {
     float ssrEdgeFade = 0.10f;                       
     float ssrTemporal = 0.90f;                       
     float ssrRt = 1.0f;                              
+    float motionBlur = 0.0f;
     int dlssMode = 0;                                 
     V3 skyZenith{0.10f, 0.18f, 0.35f};                
     V3 skyHorizon{0.55f, 0.62f, 0.72f};               
@@ -489,7 +490,7 @@ struct World {
         sounds.clear();
         physics.clear();
         areaLights = true; giMode = 1; giRate = 1; giOffscreenRate = 8; cacheCellSize = 0.3f;
-        denoise = 1.0f; ssrBlur = 2.0f; ssrOpacity = 1.0f; ssrEdgeFade = 0.10f; ssrTemporal = 0.90f; ssrRt = 1.0f; dlssMode = 0; camCollide = false; camLocked = false; camRadius = 0.3f;
+        denoise = 1.0f; ssrBlur = 2.0f; ssrOpacity = 1.0f; ssrEdgeFade = 0.10f; ssrTemporal = 0.90f; ssrRt = 1.0f; motionBlur = 0.0f; dlssMode = 0; camCollide = false; camLocked = false; camRadius = 0.3f;
         playerController = false; playerGravity = true; playerGrounded = false; playerVelocityY = 0.0f;
         playerRadius = 0.3f; playerHeight = 1.8f; playerEyeHeight = 1.62f;
         playerSpeed = 4.5f; playerJumpSpeed = 5.2f;
@@ -1645,6 +1646,11 @@ private:
             if (t[1] == "on") w.denoise = 1.0f;
             else if (t[1] == "off") w.denoise = 0.0f;
             else w.denoise = std::clamp(num(t[1], ln), 0.0f, 4.0f);
+        } else if (c == "motion_blur") {
+            if (!need(t, 2, ln, "motion_blur on|off|<value 0..1>")) return;
+            if (t[1] == "on") w.motionBlur = 1.0f;
+            else if (t[1] == "off") w.motionBlur = 0.0f;
+            else w.motionBlur = std::clamp(num(t[1], ln), 0.0f, 1.0f);
         } else if (c == "dlss") {
             if (!need(t, 2, ln, "dlss off|quality|balanced|performance|ultra-performance|ultra-quality")) return;
             if (t[1] == "off") w.dlssMode = 0;
