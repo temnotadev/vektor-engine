@@ -1299,7 +1299,7 @@ int activeDlssMode = 0;
     vkDestroyShaderModule(g_dev, motionBlurModule, nullptr);
 
     constexpr nrd::Identifier nrdDIId = 1, nrdGIId = 2;
-    const nrd::DenoiserDesc nrdDIDenoiser{nrdDIId, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR};
+    const nrd::DenoiserDesc nrdDIDenoiser{nrdDIId, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR}; // RELAX Denoiser
     const nrd::DenoiserDesc nrdGIDenoiser{nrdGIId, nrd::Denoiser::REBLUR_DIFFUSE};
     nrd::InstanceCreationDesc nrdDIInstanceDesc{};
     nrdDIInstanceDesc.denoisers = &nrdDIDenoiser;
@@ -1640,29 +1640,21 @@ for (auto& nd : bvhNodes)
         uiData.fontEnabled = g_uiFontAtlasReady ? 1u : 0u;
         const uint32_t uiSourceCount = static_cast<uint32_t>(
             std::min<size_t>(world.ui.size(), MAX_UI_ELEMENTS));
-        for (uint32_t i = 0; i < uiSourceCount; ++i) {
-            const UiElement& source = world.ui[i];
-            if (!source.visible) continue;
-            UiGpuElement& target = uiData.elements[uiData.count++];
-            target.rect[0] = source.x;
-            target.rect[1] = source.y;
-            target.rect[2] = source.type == UiElementType::Panel ? source.width : source.height;
-            target.rect[3] = source.height;
-            target.color[0] = source.color.x;
-            target.color[1] = source.color.y;
-            target.color[2] = source.color.z;
+        auto fillUiElement = [&](UiGpuElement& target, const UiElement& source,
+                                 const char* text, size_t textLength,
+                                 float x, float y, float height,
+                                 float r, float g, float b) {
+            target.rect[0] = x;
+            target.rect[1] = y;
+            target.rect[2] = source.type == UiElementType::Panel ? source.width : height;
+            target.rect[3] = height;
+            target.color[0] = r;
+            target.color[1] = g;
+            target.color[2] = b;
             target.color[3] = source.alpha;
             target.meta[0] = source.type == UiElementType::Text ? 1u :
                              source.type == UiElementType::GpuStats ? 2u : 0u;
             target.meta[1] = 1u;
-            char stats[32];
-            const char* text = source.text.c_str();
-            size_t textLength = source.text.size();
-            if (source.type == UiElementType::GpuStats) {
-                std::snprintf(stats, sizeof(stats), "GPU %.2f ms", world.gpuFrameMs);
-                text = stats;
-                textLength = std::strlen(stats);
-            }
             target.meta[2] = static_cast<uint32_t>(std::min<size_t>(textLength, MAX_UI_TEXT_CHARS));
             float textAdvance = 0.0f;
             for (uint32_t c = 0; c < target.meta[2]; ++c) {
@@ -1678,9 +1670,38 @@ for (auto& nd : bvhNodes)
                 float textWidthInFontUnits = g_uiFontAtlasReady
                     ? textAdvance / static_cast<float>(UI_FONT_HEIGHT)
                     : 6.0f / 7.0f * static_cast<float>(target.meta[2]);
-                target.rect[3] = source.height * textWidthInFontUnits *
+                target.rect[3] = height * textWidthInFontUnits *
                                  float(renderH) / float(renderW);
             }
+        };
+        for (uint32_t i = 0; i < uiSourceCount; ++i) {
+            const UiElement& source = world.ui[i];
+            if (!source.visible) continue;
+            if (source.type == UiElementType::GpuStats) {
+                if (uiData.count + 1 >= MAX_UI_ELEMENTS) continue;
+                char fps[32];
+                char ms[32];
+                const float fpsValue = world.gpuFrameMs > 0.0f
+                    ? 1000.0f / world.gpuFrameMs : 0.0f;
+                std::snprintf(fps, sizeof(fps), "%.0f FPS", fpsValue);
+                std::snprintf(ms, sizeof(ms), "%.2f ms", world.gpuFrameMs);
+                UiGpuElement& fpsTarget = uiData.elements[uiData.count++];
+                fillUiElement(fpsTarget, source, fps, std::strlen(fps),
+                              source.x, source.y, source.height,
+                              source.color.x, source.color.y, source.color.z);
+                UiGpuElement& msTarget = uiData.elements[uiData.count++];
+                fillUiElement(msTarget, source, ms, std::strlen(ms),
+                              source.x, source.y + source.height * 1.45f,
+                              source.height * 0.55f,
+                              0.45f, 0.48f, 0.52f);
+                continue;
+            }
+            UiGpuElement& target = uiData.elements[uiData.count++];
+            const char* text = source.text.c_str();
+            size_t textLength = source.text.size();
+            fillUiElement(target, source, text, textLength,
+                          source.x, source.y, source.height,
+                          source.color.x, source.color.y, source.color.z);
         }
         const size_t uiFrameDataSize = offsetof(UiGpuFrameData, elements) +
                                        uiData.count * sizeof(UiGpuElement);
