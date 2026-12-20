@@ -1346,9 +1346,9 @@ int activeDlssMode = 0;
     }
     nrd::RelaxSettings nrdDISettings{};
     nrdDISettings.enableAntiFirefly = true;
-    nrdDISettings.diffuseMaxAccumulatedFrameNum = 20;
-    nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 5;
-    nrdDISettings.specularMaxAccumulatedFrameNum = 20;
+    nrdDISettings.diffuseMaxAccumulatedFrameNum = 18;
+    nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 1;
+    nrdDISettings.specularMaxAccumulatedFrameNum = 15;
     nrdDISettings.specularMaxFastAccumulatedFrameNum = 5;
     nrdDISettings.specularPrepassBlurRadius = 20.0f;
     nrdDISettings.specularPhiLuminance = 1.5f;
