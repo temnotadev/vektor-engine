@@ -5,6 +5,9 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 55, rgba8) uniform image2D motionBlurImg;
 
+// finalImg.a is the UI mask written by composite.comp: 0 = UI pixel, 1 = scene.
+// Every pass between composite and this one must preserve it.
+
 bool projectCurrent(vec3 p, out vec2 px) {
     vec3 v = p - U.camPos.xyz;
     float z = dot(v, U.camFwd.xyz);
@@ -29,58 +32,92 @@ bool projectPrevious(vec3 p, out vec2 px) {
            all(lessThan(px, vec2(U.misc0.xy)));
 }
 
+// Interleaved gradient noise: turns banding between samples into fine dither.
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
 void main() {
     uvec2 px = gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(px, U.misc0.xy))) return;
     ivec2 ip = ivec2(px);
     vec4 currentSample = imageLoad(finalImg, ip);
     vec3 current = currentSample.rgb;
+    float maskA = currentSample.a;
     vec4 nd = imageLoad(gND, ip);
 
-    if (U.misc0.z == 0u || U.motionBlurParams.x <= 0.0 || nd.w <= 0.0 ||
-        currentSample.a < 0.5) {
-        imageStore(motionBlurImg, ip, vec4(current, 1.0));
+    // UI pixels (and everything when blur is off) pass through untouched.
+    if (U.misc0.z == 0u || U.motionBlurParams.x <= 0.0 || maskA < 0.5) {
+        imageStore(motionBlurImg, ip, vec4(current, maskA));
         return;
     }
 
-    vec3 p = worldPos(px, nd.w);
-    vec3 n = normalize(nd.xyz);
+    bool isSky = nd.w <= 0.0;
+    // Sky has no depth: use a far point so camera rotation still blurs it.
+    vec3 p = isSky ? worldPos(px, 5000.0) : worldPos(px, nd.w);
+    vec3 n = isSky ? vec3(0.0) : normalize(nd.xyz);
     vec2 previousPx;
     if (!projectPrevious(p, previousPx)) {
-        imageStore(motionBlurImg, ip, vec4(current, 1.0));
+        imageStore(motionBlurImg, ip, vec4(current, maskA));
         return;
     }
 
     vec2 currentPx = vec2(px) + 0.5;
     vec2 velocity = previousPx - currentPx;
-    ivec2 previousIp = ivec2(floor(previousPx));
-    if (historyValid(previousIp, p, n)) {
-        float previousDepth = imageLoad(gNDPrev, previousIp).w;
-        vec3 previousP = previousWorldPos(previousIp, previousDepth);
-        vec2 previousObjectPx;
-        if (projectCurrent(previousP, previousObjectPx))
-            velocity += previousObjectPx - currentPx;
+    if (!isSky) {
+        // Add per-object motion (moving/animated geometry).
+        ivec2 previousIp = ivec2(floor(previousPx));
+        if (historyValid(previousIp, p, n)) {
+            float previousDepth = imageLoad(gNDPrev, previousIp).w;
+            vec3 previousP = previousWorldPos(previousIp, previousDepth);
+            vec2 previousObjectPx;
+            if (projectCurrent(previousP, previousObjectPx))
+                velocity += previousObjectPx - currentPx;
+        }
     }
 
     float speed = length(velocity);
     float maxSpeed = max(U.motionBlurParams.y, 1.0);
-    if (speed <= 0.25) {
-        imageStore(motionBlurImg, ip, vec4(current, 1.0));
+    if (speed <= 0.5) {
+        imageStore(motionBlurImg, ip, vec4(current, maskA));
         return;
     }
+    // Strength scaling and clamp.
     velocity *= U.motionBlurParams.x * min(1.0, maxSpeed / speed);
-
-    vec3 sum = current;
-    float weight = 1.0;
-    const float offsets[4] = float[4](-0.5, -0.25, 0.25, 0.5);
-    for (int i = 0; i < 4; ++i) {
-        vec2 samplePx = currentPx + velocity * offsets[i];
-        ivec2 sampleIp = ivec2(floor(samplePx));
-        if (all(greaterThanEqual(sampleIp, ivec2(0))) &&
-            all(lessThan(sampleIp, ivec2(U.misc0.xy)))) {
-            sum += imageLoad(finalImg, sampleIp).rgb;
-            weight += 1.0;
-        }
+    float blurLen = length(velocity);
+    if (blurLen <= 0.5) {
+        imageStore(motionBlurImg, ip, vec4(current, maskA));
+        return;
     }
-    imageStore(motionBlurImg, ip, vec4(sum / weight, 1.0));
+
+    // Sample count scales with blur length: ~1 sample per 1.5px, 4..16.
+    int sampleCount = clamp(int(ceil(blurLen / 1.5)), 4, 16);
+    float jitter = ign(vec2(px));
+    float centerDepth = isSky ? 1e9 : nd.w;
+
+    // Average in linear light (squared ~ gamma 2.0) so bright highlights streak
+    // instead of being darkened by a gamma-space average.
+    vec3 sum = current * current;
+    float weight = 1.0;
+    for (int i = 0; i < sampleCount; ++i) {
+        float t = (float(i) + jitter) / float(sampleCount) - 0.5;   // [-0.5, 0.5)
+        vec2 samplePx = currentPx + velocity * t;
+        ivec2 sampleIp = ivec2(floor(samplePx));
+        if (any(lessThan(sampleIp, ivec2(0))) ||
+            any(greaterThanEqual(sampleIp, ivec2(U.misc0.xy)))) continue;
+
+        vec4 s = imageLoad(finalImg, sampleIp);
+        if (s.a < 0.5) continue;                       // never pull UI into the scene
+
+        // Don't smear nearer foreground surfaces over a farther pixel.
+        float sd = imageLoad(gND, sampleIp).w;
+        float sampleDepth = sd > 0.0 ? sd : 1e9;
+        float w = smoothstep(0.5, 0.85, sampleDepth / centerDepth);
+        w = max(w, 0.05);
+
+        sum += s.rgb * s.rgb * w;
+        weight += w;
+    }
+    vec3 result = sqrt(sum / weight);
+    imageStore(motionBlurImg, ip, vec4(result, maskA));
 }

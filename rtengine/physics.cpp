@@ -6,6 +6,8 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -16,6 +18,7 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <string>
 #include <thread>
 
 namespace {
@@ -98,6 +101,7 @@ struct PhysicsWorld::Impl {
         float friction = 0.2f;
         float restitution = 0.0f;
         bool dynamic = false;
+        bool grabable = false;
         std::array<float, 3> position{};
         std::array<float, 3> rotation{};
     };
@@ -111,6 +115,12 @@ struct PhysicsWorld::Impl {
     JPH::JobSystemThreadPool jobSystem{
         JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, physicsThreadCount()};
     std::map<std::string, Body> bodies;
+    std::string grabbedName;
+    std::array<float, 3> previousGrabTarget{};
+    std::array<float, 3> grabTarget{};
+    float grabTargetBlend = 1.0f;
+    float grabTargetDuration = 0.0f;
+    bool interpolateGrabTarget = false;
     float accumulator = 0.0f;
 
     Impl() : runtime(getJoltRuntime()) {
@@ -125,6 +135,7 @@ struct PhysicsWorld::Impl {
 
     void clearBodies() {
         while (!bodies.empty()) remove(bodies.begin()->first);
+        grabbedName.clear();
         accumulator = 0.0f;
     }
 
@@ -137,7 +148,8 @@ struct PhysicsWorld::Impl {
     }
 
     bool matches(const Body& body, const PhysicsBodyDesc& desc) const {
-        if (body.dynamic != desc.dynamic || !near(body.mass, desc.mass) ||
+        if (body.dynamic != desc.dynamic || body.grabable != desc.grabable ||
+            !near(body.mass, desc.mass) ||
             !near(body.friction, desc.friction) || !near(body.restitution, desc.restitution))
             return false;
         for (int i = 0; i < 3; ++i)
@@ -190,6 +202,7 @@ struct PhysicsWorld::Impl {
         record.friction = desc.friction;
         record.restitution = desc.restitution;
         record.dynamic = desc.dynamic;
+        record.grabable = desc.grabable;
         bodies.emplace(desc.name, record);
     }
 
@@ -255,6 +268,91 @@ struct PhysicsWorld::Impl {
             transforms.push_back(transform);
         }
     }
+
+    bool raycast(const float origin[3], const float direction[3], float maxDistance,
+                 std::string& name, float& distance) const {
+        JPH::RRayCast ray(JPH::RVec3(origin[0], origin[1], origin[2]),
+                          JPH::Vec3(direction[0], direction[1], direction[2]) * maxDistance);
+        JPH::RayCastResult hit;
+        if (!system.GetNarrowPhaseQuery().CastRay(ray, hit)) return false;
+
+        for (const auto& [bodyName, body] : bodies) {
+            if (body.id != hit.mBodyID) continue;
+            if (!body.dynamic || !body.grabable) return false;
+            name = bodyName;
+            distance = hit.mFraction * maxDistance;
+            return true;
+        }
+        return false;
+    }
+
+    bool beginGrab(const std::string& name, const float target[3]) {
+        auto it = bodies.find(name);
+        if (it == bodies.end() || !it->second.dynamic || !it->second.grabable)
+            return false;
+        grabbedName = name;
+        previousGrabTarget = {target[0], target[1], target[2]};
+        grabTarget = {target[0], target[1], target[2]};
+        grabTargetBlend = 1.0f;
+        grabTargetDuration = 0.0f;
+        interpolateGrabTarget = false;
+        return true;
+    }
+
+    void updateGrab(const float target[3]) {
+        previousGrabTarget = grabTarget;
+        grabTarget = {target[0], target[1], target[2]};
+        grabTargetBlend = 0.0f;
+        grabTargetDuration = 0.0f;
+        interpolateGrabTarget = true;
+    }
+
+    void applyGrab() {
+        if (grabbedName.empty()) return;
+        auto it = bodies.find(grabbedName);
+        if (it == bodies.end() || !it->second.dynamic || !it->second.grabable) {
+            grabbedName.clear();
+            return;
+        }
+
+        JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        bodyInterface.GetPositionAndRotation(it->second.id, position, rotation);
+        const float blend = std::clamp(grabTargetBlend, 0.0f, 1.0f);
+        const float target[3] = {
+            previousGrabTarget[0] + (grabTarget[0] - previousGrabTarget[0]) * blend,
+            previousGrabTarget[1] + (grabTarget[1] - previousGrabTarget[1]) * blend,
+            previousGrabTarget[2] + (grabTarget[2] - previousGrabTarget[2]) * blend
+        };
+        const JPH::Vec3 delta(
+            target[0] - float(position.GetX()),
+            target[1] - float(position.GetY()),
+            target[2] - float(position.GetZ()));
+        const JPH::Vec3 velocity = bodyInterface.GetLinearVelocity(it->second.id);
+        JPH::Vec3 desiredVelocity = delta * 10.0f;
+        const float desiredSpeed = desiredVelocity.Length();
+        if (desiredSpeed > 12.0f)
+            desiredVelocity *= 12.0f / desiredSpeed;
+        const float mass = std::max(it->second.mass, 0.001f);
+        bodyInterface.AddImpulse(it->second.id,
+            (desiredVelocity - velocity) * mass);
+    }
+
+    void releaseGrab(const float forward[3]) {
+        if (grabbedName.empty()) return;
+        auto it = bodies.find(grabbedName);
+        if (it != bodies.end() && it->second.dynamic && it->second.grabable) {
+            const float length = std::sqrt(forward[0] * forward[0] +
+                forward[1] * forward[1] + forward[2] * forward[2]);
+            if (length > 1.0e-4f) {
+                const float impulse = std::max(it->second.mass, 0.001f) * 1.5f;
+                system.GetBodyInterface().AddImpulse(it->second.id,
+                    JPH::Vec3(forward[0], forward[1], forward[2]) * (impulse / length));
+            }
+        }
+        grabbedName.clear();
+    }
 };
 
 PhysicsWorld::PhysicsWorld() : impl(std::make_unique<Impl>()) {}
@@ -271,14 +369,48 @@ void PhysicsWorld::update(const std::vector<PhysicsBodyDesc>& bodies, float dt,
     const bool hasDynamicBody = std::any_of(impl->bodies.begin(), impl->bodies.end(),
         [](const auto& entry) { return entry.second.dynamic; });
     if (!hasDynamicBody) {
+        impl->applyGrab();
         transforms.clear();
         impl->accumulator = 0.0f;
         return;
     }
-    impl->accumulator = std::min(impl->accumulator + std::clamp(dt, 0.0f, 0.1f), 0.1f);
+    const float frameDt = std::clamp(dt, 0.0f, 0.1f);
+    if (impl->interpolateGrabTarget) {
+        impl->grabTargetDuration = frameDt;
+        impl->interpolateGrabTarget = false;
+    }
+    impl->accumulator = std::min(impl->accumulator + frameDt, 0.1f);
     while (impl->accumulator >= kFixedStep) {
+        if (impl->grabTargetDuration > 0.0f) {
+            impl->grabTargetBlend = std::min(
+                1.0f, impl->grabTargetBlend + kFixedStep / impl->grabTargetDuration);
+        } else {
+            impl->grabTargetBlend = 1.0f;
+        }
+        impl->applyGrab();
         impl->system.Update(kFixedStep, 1, &impl->tempAllocator, &impl->jobSystem);
         impl->accumulator -= kFixedStep;
     }
     impl->writeTransforms(transforms);
+}
+
+bool PhysicsWorld::raycast(const float origin[3], const float direction[3],
+                           float maxDistance, std::string& name, float& distance) const {
+    return impl->raycast(origin, direction, maxDistance, name, distance);
+}
+
+bool PhysicsWorld::beginGrab(const std::string& name, const float target[3]) {
+    return impl->beginGrab(name, target);
+}
+
+void PhysicsWorld::updateGrab(const float target[3]) {
+    impl->updateGrab(target);
+}
+
+void PhysicsWorld::releaseGrab(const float forward[3]) {
+    impl->releaseGrab(forward);
+}
+
+bool PhysicsWorld::isGrabbing() const {
+    return !impl->grabbedName.empty();
 }

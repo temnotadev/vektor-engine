@@ -1346,7 +1346,7 @@ int activeDlssMode = 0;
     }
     nrd::RelaxSettings nrdDISettings{};
     nrdDISettings.enableAntiFirefly = true;
-    nrdDISettings.diffuseMaxAccumulatedFrameNum = 30;
+    nrdDISettings.diffuseMaxAccumulatedFrameNum = 20;
     nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 5;
     nrdDISettings.specularMaxAccumulatedFrameNum = 20;
     nrdDISettings.specularMaxFastAccumulatedFrameNum = 5;
@@ -1421,6 +1421,8 @@ int activeDlssMode = 0;
     double lastTime = glfwGetTime(), titleTime = lastTime, mx = 0, my = 0;
     bool firstMouse = true;
     std::array<bool, GLFW_KEY_LAST + 1> keyWas{}, edge{};
+    bool mouseWasDown = false;
+    float grabDistance = 2.0f;
     double passAcc[NSTAT] = {};
     int accFrames = 0;
     const float tanHalf = std::tan(0.5f * 45.0f * kPi / 180.0f);
@@ -1543,7 +1545,7 @@ for (auto& nd : bvhNodes)
 
     flushTextures();
     syncCustomShaders(false);
-    std::printf("Controls: WASD/QE move, mouse look, F5 reload script, N GI mode, L area lights, H GI rate (screen fallback 1/8), M light sampling (global/tile/BVH), T/Y reuse, G bounces (path mode), C candidates, 1/2/3 view, -/= exposure\n");
+    std::printf("Controls: WASD/QE move, mouse look, left mouse grab, F5 reload script, N GI mode, L area lights, H GI rate (screen fallback 1/8), M light sampling (global/tile/BVH), T/Y reuse, G bounces (path mode), C candidates, 1/2/3 view, -/= exposure\n");
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -1559,6 +1561,10 @@ for (auto& nd : bvhNodes)
             edge[k] = down && !keyWas[k];
             keyWas[k] = down;
         }
+        const bool mouseDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        const bool mousePressed = mouseDown && !mouseWasDown;
+        const bool mouseReleased = !mouseDown && mouseWasDown;
+        mouseWasDown = mouseDown;
         double cx, cy;
         glfwGetCursorPos(window, &cx, &cy);
         if (firstMouse) { mx = cx; my = cy; firstMouse = false; }
@@ -1584,6 +1590,34 @@ for (auto& nd : bvhNodes)
                 if (down(GLFW_KEY_Q)) cam.pos.y -= speed;
                 if (world.camCollide) cam.pos = world.moveCamera(camBefore, cam.pos); 
             }
+        }
+        const Basis grabBasis = basisOf(cam);
+        if (mouseReleased && world.physics.isGrabbing()) {
+            const float forward[3] = {grabBasis.fwd.x, grabBasis.fwd.y, grabBasis.fwd.z};
+            world.physics.releaseGrab(forward);
+        }
+        if (mousePressed && !world.physics.isGrabbing()) {
+            const float origin[3] = {cam.pos.x, cam.pos.y, cam.pos.z};
+            const float direction[3] = {grabBasis.fwd.x, grabBasis.fwd.y, grabBasis.fwd.z};
+            std::string grabbedName;
+            float hitDistance = 0.0f;
+            if (world.physics.raycast(origin, direction, 5.0f, grabbedName, hitDistance)) {
+                grabDistance = std::max(hitDistance, 0.5f);
+                const float target[3] = {
+                    cam.pos.x + grabBasis.fwd.x * grabDistance,
+                    cam.pos.y + grabBasis.fwd.y * grabDistance,
+                    cam.pos.z + grabBasis.fwd.z * grabDistance
+                };
+                world.physics.beginGrab(grabbedName, target);
+            }
+        }
+        if (world.physics.isGrabbing()) {
+            const float target[3] = {
+                cam.pos.x + grabBasis.fwd.x * grabDistance,
+                cam.pos.y + grabBasis.fwd.y * grabDistance,
+                cam.pos.z + grabBasis.fwd.z * grabDistance
+            };
+            world.physics.updateGrab(target);
         }
         mx = cx; my = cy;
         if (edge[GLFW_KEY_1]) dbg = 0;

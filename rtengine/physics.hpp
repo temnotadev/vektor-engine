@@ -13,6 +13,7 @@ struct PhysicsBodyDesc {
     float friction = 0.2f;
     float restitution = 0.0f;
     bool dynamic = false;
+    bool grabable = false;
 };
 
 struct PhysicsTransform {
@@ -32,6 +33,12 @@ public:
     void clear();
     void update(const std::vector<PhysicsBodyDesc>& bodies, float dt,
                 std::vector<PhysicsTransform>& transforms);
+    bool raycast(const float origin[3], const float direction[3], float maxDistance,
+                 std::string& name, float& distance) const;
+    bool beginGrab(const std::string& name, const float target[3]);
+    void updateGrab(const float target[3]);
+    void releaseGrab(const float forward[3]);
+    bool isGrabbing() const;
 
 private:
     struct Impl;

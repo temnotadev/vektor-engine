@@ -1,5 +1,3 @@
-
-
 #pragma once
 
 #include <GLFW/glfw3.h>   
@@ -102,6 +100,7 @@ struct Object {
     std::string name; int mesh = 0;
     V3 pos{0, 0, 0}, rot{0, 0, 0}, size{1, 1, 1}, color{0.73f, 0.73f, 0.73f}, emit{0, 0, 0};
     int tex = -1; float uvscale = 1.0f;
+    std::vector<int> materialTexIds;
     std::string material;
     bool texClamp = false, texNearest = false;
     bool collide = true;                              
@@ -111,6 +110,7 @@ struct Object {
     float mass = 1.0f;
     float friction = 0.2f;
     float restitution = 0.0f;
+    bool grabable = false;
     double animationTime = 0.0;
 };
 struct Material {
@@ -596,6 +596,7 @@ struct World {
             body.friction = object.friction;
             body.restitution = object.restitution;
             body.dynamic = object.physicsDynamic;
+            body.grabable = object.grabable;
             bodies.push_back(std::move(body));
         }
         std::vector<PhysicsTransform> transforms;
@@ -625,8 +626,9 @@ struct World {
         for (Object& object : objects) {
             if (object.mesh < 0 || object.mesh >= static_cast<int>(meshes.size())) continue;
             const Mesh& mesh = meshes[static_cast<size_t>(object.mesh)];
-            if (!mesh.hasFBX || mesh.fbx.animations.empty()) continue;
-            const FBXAnimation& animation = mesh.fbx.animations.front();
+            if (!mesh.hasFBX || mesh.fbx.activeAnimation < 0 ||
+                static_cast<size_t>(mesh.fbx.activeAnimation) >= mesh.fbx.animations.size()) continue;
+            const FBXAnimation& animation = mesh.fbx.animations[static_cast<size_t>(mesh.fbx.activeAnimation)];
             if (!(animation.durationTicks > 0.0) || !(animation.ticksPerSecond > 0.0)) continue;
             const double duration = animation.durationTicks / animation.ticksPerSecond;
             object.animationTime = std::fmod(object.animationTime + dt, duration);
@@ -832,8 +834,13 @@ inline void buildScene(const World& w, Scene& s) {
                                   triangleAlbedo.y * fbxMaterial.diffuseColor.y,
                                   triangleAlbedo.z * fbxMaterial.diffuseColor.z};
                 if (o.tex < 0 && (!material || material->tex < 0) &&
-                    fbxMaterial.textureLayer >= 0)
+                    materialIndex < o.materialTexIds.size() &&
+                    o.materialTexIds[materialIndex] >= 0) {
+                    triangleLayer = o.materialTexIds[materialIndex];
+                } else if (o.tex < 0 && (!material || material->tex < 0) &&
+                           fbxMaterial.textureLayer >= 0) {
                     triangleLayer = fbxMaterial.textureLayer;
+                }
             }
             s.addTri(q[0], q[1], q[2], triangleAlbedo, emitOn ? o.emit : V3{0, 0, 0},
                      uv, triangleLayer, footprint,
@@ -1303,7 +1310,7 @@ private:
                     }
 
                     std::vector<FBXTrianglePose> bindPose;
-                    if (!evaluateFBXAnimation(m.fbx, 0.0, bindPose)) {
+                    if (!evaluateFBXAnimation(m.fbx, 0.0, bindPose, true)) {
                         err(ln, "model '" + t[2] + "': could not evaluate FBX bind pose");
                         return;
                     }
@@ -1330,7 +1337,7 @@ private:
             }
             w.meshIndex[t[1]] = it->second;
         } else if (c == "collider") {
-            if (!need(t, 2, ln, "collider <name> [pos x y z] [rot x y z] [size x y z] [body off|static|dynamic]")) return;
+            if (!need(t, 2, ln, "collider <name> [pos x y z] [rot x y z] [size x y z] [body off|static|dynamic] [grabable on|off]")) return;
             Object o;
             o.mesh = w.meshIndex.at("cube");
             o.name = t[1];
@@ -1352,6 +1359,7 @@ private:
                 else if (k == "mass" && i + 1 < t.size()) { o.mass = num(t[i + 1], ln); i += 2; }
                 else if (k == "friction" && i + 1 < t.size()) { o.friction = num(t[i + 1], ln); i += 2; }
                 else if (k == "restitution" && i + 1 < t.size()) { o.restitution = num(t[i + 1], ln); i += 2; }
+                else if (k == "grabable" && i + 1 < t.size()) { o.grabable = isOn(t[i + 1]); i += 2; }
                 else { err(ln, "bad collider option '" + k + "'"); valid = false; break; }
             }
             if (!valid) return;
@@ -1359,7 +1367,7 @@ private:
             w.objects.push_back(o);
             w.dirty = true;
         } else if (c == "spawn") {
-            if (!need(t, 3, ln, "spawn <name> <mesh> [pos x y z] [rot x y z] [size x y z|scale s] [color r g b] [tex id] [material id] [uvscale s] [wrap repeat|clamp] [filter linear|nearest] [emit r g b] [body off|static|dynamic] [mass m] [friction f] [restitution r]")) return;
+            if (!need(t, 3, ln, "spawn <name> <mesh> [pos x y z] [rot x y z] [size x y z|scale s] [color r g b] [tex id] [material id] [mattex index textureId] [uvscale s] [wrap repeat|clamp] [filter linear|nearest] [emit r g b] [body off|static|dynamic] [grabable on|off] [mass m] [friction f] [restitution r]")) return;
             auto mi = w.meshIndex.find(t[2]);
             if (mi == w.meshIndex.end()) { err(ln, "unknown mesh '" + t[2] + "' (cube, quad, sphere, or a model id)"); return; }
             Object o;
@@ -1382,6 +1390,7 @@ private:
                 else if (k == "mass" && i + 1 < t.size()) { o.mass = num(t[i + 1], ln); i += 2; }
                 else if (k == "friction" && i + 1 < t.size()) { o.friction = num(t[i + 1], ln); i += 2; }
                 else if (k == "restitution" && i + 1 < t.size()) { o.restitution = num(t[i + 1], ln); i += 2; }
+                else if (k == "grabable" && i + 1 < t.size()) { o.grabable = isOn(t[i + 1]); i += 2; }
                 else if (k == "scale" && i + 1 < t.size()) { float s = num(t[i + 1], ln); o.size = {s, s, s}; i += 2; }
                 else if (k == "color" && i + 3 < t.size()) { o.color = vec3(t, i + 1, ln); colorSet = true; i += 4; }
                 else if (k == "emit" && i + 3 < t.size()) { o.emit = vec3(t, i + 1, ln); i += 4; }
@@ -1408,6 +1417,35 @@ private:
                     if (w.materials.find(t[i + 1]) == w.materials.end()) err(ln, "unknown material '" + t[i + 1] + "' (declare it with: material <id>)");
                     else o.material = t[i + 1];
                     i += 2;
+                } else if (k == "mattex" && i + 2 < t.size()) {
+                    float indexValue = num(t[i + 1], ln);
+                    int materialIndex = static_cast<int>(indexValue);
+                    if (indexValue < 0 || indexValue != std::floor(indexValue)) {
+                        err(ln, "FBX material index must be a non-negative integer");
+                        i += 3;
+                        continue;
+                    }
+                    const Mesh& mesh = w.meshes[o.mesh];
+                    if (!mesh.hasFBX) {
+                        err(ln, "mattex is only supported by FBX models");
+                    } else if (materialIndex >= static_cast<int>(mesh.fbx.materials.size())) {
+                        err(ln, "FBX material index out of range");
+                    } else {
+                        const std::string& textureId = t[i + 2];
+                        int textureLayer = -1;
+                        if (textureId != "none") {
+                            auto textureIt = w.texIds.find(textureId);
+                            if (textureIt == w.texIds.end()) {
+                                err(ln, "unknown texture '" + textureId + "' (declare it with: texture <id> <file>)");
+                            } else {
+                                textureLayer = textureIt->second;
+                            }
+                        }
+                        if (o.materialTexIds.size() <= static_cast<size_t>(materialIndex))
+                            o.materialTexIds.resize(static_cast<size_t>(materialIndex) + 1, -1);
+                        o.materialTexIds[materialIndex] = textureLayer;
+                    }
+                    i += 3;
                 } else { err(ln, "bad spawn option '" + k + "'"); ++i; }
             }
             if (!o.material.empty() && !colorSet) o.color = {1, 1, 1};
@@ -1459,6 +1497,7 @@ private:
                 else if (p == "mass") o->mass = num(t[3], ln);
                 else if (p == "friction") o->friction = num(t[3], ln);
                 else if (p == "restitution") o->restitution = num(t[3], ln);
+                else if (p == "grabable") o->grabable = isOn(t[3]);
                 else if (p == "tex") {
                     if (t[3] == "none") o->tex = -1;
                     else { auto ti = w.texIds.find(t[3]); if (ti == w.texIds.end()) err(ln, "unknown texture '" + t[3] + "'"); else o->tex = ti->second; }

@@ -83,6 +83,9 @@ struct FBXModelData {
     FBXVec3 fitCenter;
     float fitScale = 1.0f;
     bool fit = true;
+    // Index into `animations` of the clip that is actually played
+    // (the clip with the most channels), or -1 if there is none.
+    int activeAnimation = -1;
 };
 
 struct FBXTrianglePose {
@@ -93,5 +96,9 @@ struct FBXTrianglePose {
 
 bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
                   std::string& error);
+
+// bindPoseOnly = true ignores all animation and returns the rest pose
+// (node local transforms exactly as stored in the file).
 bool evaluateFBXAnimation(const FBXModelData& model, double seconds,
-                          std::vector<FBXTrianglePose>& out);
+                          std::vector<FBXTrianglePose>& out,
+                          bool bindPoseOnly = false);

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cfloat>
+#include <cstdio>
 #include <filesystem>
 #include <unordered_map>
 
@@ -39,19 +40,36 @@ FBXVec3 fromAssimp(const aiVector3D& v) {
     return {v.x, v.y, v.z};
 }
 
+// Nodes are stored depth-first, so a parent always has a smaller index
+// than its children (evaluateFBXAnimation relies on this).
+// Duplicate names are common in FBX files (e.g. a mesh node and a bone
+// that share a name). A name lookup must resolve to the *bone/animated*
+// node, not the mesh node, so on a duplicate we prefer the node that
+// does not carry meshes.
 void collectNodes(const aiNode* node, int parent, FBXModelData& model,
                   std::unordered_map<std::string, uint32_t>& nodeByName,
-                  std::unordered_map<const aiNode*, uint32_t>& nodeByPtr) {
+                  std::unordered_map<const aiNode*, uint32_t>& nodeByPtr,
+                  std::vector<char>& nodeHasMeshes, int& duplicateNames) {
     const uint32_t index = static_cast<uint32_t>(model.nodes.size());
     FBXNode out;
     out.name = node->mName.C_Str();
     out.parent = parent;
     out.localTransform = storeMatrix(node->mTransformation);
     model.nodes.push_back(std::move(out));
-    nodeByName.emplace(node->mName.C_Str(), index);
+    nodeHasMeshes.push_back(node->mNumMeshes > 0 ? 1 : 0);
     nodeByPtr.emplace(node, index);
+
+    auto inserted = nodeByName.emplace(node->mName.C_Str(), index);
+    if (!inserted.second) {
+        ++duplicateNames;
+        const uint32_t existing = inserted.first->second;
+        if (nodeHasMeshes[existing] && !nodeHasMeshes[index])
+            inserted.first->second = index;
+    }
+
     for (unsigned int i = 0; i < node->mNumChildren; ++i)
-        collectNodes(node->mChildren[i], static_cast<int>(index), model, nodeByName, nodeByPtr);
+        collectNodes(node->mChildren[i], static_cast<int>(index), model, nodeByName,
+                     nodeByPtr, nodeHasMeshes, duplicateNames);
 }
 
 void collectMeshes(const aiNode* node, const aiScene* scene,
@@ -67,7 +85,11 @@ void collectMeshes(const aiNode* node, const aiScene* scene,
         for (unsigned int boneIndex = 0; boneIndex < mesh->mNumBones; ++boneIndex) {
             const aiBone* sourceBone = mesh->mBones[boneIndex];
             auto nodeIt = nodeByName.find(sourceBone->mName.C_Str());
-            if (nodeIt == nodeByName.end()) continue;
+            if (nodeIt == nodeByName.end()) {
+                std::fprintf(stderr, "FBX: bone '%s' has no matching node, skipped\n",
+                             sourceBone->mName.C_Str());
+                continue;
+            }
 
             const uint32_t modelBoneIndex = static_cast<uint32_t>(model.bones.size());
             model.bones.push_back({nodeIt->second, storeMatrix(sourceBone->mOffsetMatrix)});
@@ -117,11 +139,15 @@ void collectMeshes(const aiNode* node, const aiScene* scene,
         collectMeshes(node->mChildren[i], scene, nodeByPtr, nodeByName, model);
 }
 
+// Largest index whose key time is <= time (keys must be sorted by time).
 template<typename Key>
 size_t findKeyInterval(const std::vector<Key>& keys, double time) {
-    size_t index = 0;
-    while (index + 1 < keys.size() && time >= keys[index + 1].time) ++index;
-    return index;
+    size_t lo = 0, hi = keys.size() - 1;
+    while (lo + 1 < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (keys[mid].time <= time) lo = mid; else hi = mid;
+    }
+    return lo;
 }
 
 aiVector3D sampleVector(const std::vector<FBXVectorKey>& keys, double time,
@@ -132,7 +158,8 @@ aiVector3D sampleVector(const std::vector<FBXVectorKey>& keys, double time,
     const size_t index = findKeyInterval(keys, time);
     const FBXVectorKey& a = keys[index];
     const FBXVectorKey& b = keys[index + 1];
-    const float t = static_cast<float>((time - a.time) / (b.time - a.time));
+    const double span = b.time - a.time;
+    const float t = span > 1e-12 ? static_cast<float>((time - a.time) / span) : 0.0f;
     return toAssimp(a.value) * (1.0f - t) + toAssimp(b.value) * t;
 }
 
@@ -150,7 +177,8 @@ aiQuaternion sampleRotation(const std::vector<FBXRotationKey>& keys, double time
     const size_t index = findKeyInterval(keys, time);
     const FBXRotationKey& a = keys[index];
     const FBXRotationKey& b = keys[index + 1];
-    const float t = static_cast<float>((time - a.time) / (b.time - a.time));
+    const double span = b.time - a.time;
+    const float t = span > 1e-12 ? static_cast<float>((time - a.time) / span) : 0.0f;
     aiQuaternion result;
     aiQuaternion::Interpolate(result, aiQuaternion(a.w, a.x, a.y, a.z),
                               aiQuaternion(b.w, b.x, b.y, b.z), t);
@@ -163,6 +191,9 @@ aiQuaternion sampleRotation(const std::vector<FBXRotationKey>& keys, double time
 bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
                   std::string& error) {
     Assimp::Importer importer;
+    // If limbs rotate around the wrong pivot, uncomment this to bake the
+    // "$AssimpFbx$" pivot chains into single nodes:
+    // importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
     const aiScene* scene = importer.ReadFile(path,
         aiProcess_Triangulate |
         aiProcess_GenSmoothNormals |
@@ -178,7 +209,10 @@ bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
     loaded.fit = fit;
     std::unordered_map<std::string, uint32_t> nodeByName;
     std::unordered_map<const aiNode*, uint32_t> nodeByPtr;
-    collectNodes(scene->mRootNode, -1, loaded, nodeByName, nodeByPtr);
+    std::vector<char> nodeHasMeshes;
+    int duplicateNames = 0;
+    collectNodes(scene->mRootNode, -1, loaded, nodeByName, nodeByPtr, nodeHasMeshes,
+                 duplicateNames);
     Matrix inverseRoot = scene->mRootNode->mTransformation;
     inverseRoot.Inverse();
     loaded.inverseRoot = storeMatrix(inverseRoot);
@@ -244,13 +278,43 @@ bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
         loaded.animations.push_back(std::move(animation));
     }
 
+    // Choose the clip to play: the one with the most animated channels
+    // (an FBX can contain empty "Take 001" stacks before the real clip).
+    {
+        size_t bestChannels = 0;
+        for (size_t i = 0; i < loaded.animations.size(); ++i) {
+            const FBXAnimation& a = loaded.animations[i];
+            if (a.durationTicks > 0.0 && a.channels.size() > bestChannels) {
+                bestChannels = a.channels.size();
+                loaded.activeAnimation = static_cast<int>(i);
+            }
+        }
+    }
+
+    std::fprintf(stderr, "FBX '%s': nodes=%zu bones=%zu triangles=%zu animations=%zu duplicateNames=%d\n",
+                 path.c_str(), loaded.nodes.size(), loaded.bones.size(),
+                 loaded.triangles.size(), loaded.animations.size(), duplicateNames);
+    for (size_t i = 0; i < loaded.animations.size(); ++i) {
+        const FBXAnimation& a = loaded.animations[i];
+        std::fprintf(stderr, "  anim[%zu]%s '%s' duration=%.3f ticks, tps=%.3f (%.3f s), channels=%zu\n",
+                     i, static_cast<int>(i) == loaded.activeAnimation ? " (active)" : "",
+                     a.name.c_str(), a.durationTicks, a.ticksPerSecond,
+                     a.ticksPerSecond > 0.0 ? a.durationTicks / a.ticksPerSecond : 0.0,
+                     a.channels.size());
+    }
+    if (loaded.activeAnimation < 0)
+        std::fprintf(stderr, "  no usable animation clip found: model will be static\n");
+    if (!loaded.bones.empty() && loaded.animations.empty())
+        std::fprintf(stderr, "  skinned mesh but no animations in file\n");
+
     if (loaded.triangles.empty()) {
         error = "FBX scene contains no renderable triangle meshes.";
         return false;
     }
 
+    // Fit using the true rest pose, not animation frame 0.
     std::vector<FBXTrianglePose> bindPose;
-    if (!evaluateFBXAnimation(loaded, 0.0, bindPose) || bindPose.empty()) {
+    if (!evaluateFBXAnimation(loaded, 0.0, bindPose, true) || bindPose.empty()) {
         error = "FBX scene could not produce a valid bind pose.";
         return false;
     }
@@ -278,13 +342,17 @@ bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
 }
 
 bool evaluateFBXAnimation(const FBXModelData& model, double seconds,
-                          std::vector<FBXTrianglePose>& out) {
+                          std::vector<FBXTrianglePose>& out, bool bindPoseOnly) {
     out.clear();
     if (model.nodes.empty() || model.triangles.empty()) return false;
 
-    const FBXAnimation* animation = model.animations.empty() ? nullptr : &model.animations.front();
+    const FBXAnimation* animation = nullptr;
+    if (!bindPoseOnly && model.activeAnimation >= 0 &&
+        static_cast<size_t>(model.activeAnimation) < model.animations.size())
+        animation = &model.animations[static_cast<size_t>(model.activeAnimation)];
+
     double animationTime = 0.0;
-    if (animation && animation->durationTicks > 0.0) {
+    if (animation && animation->durationTicks > 0.0 && animation->ticksPerSecond > 0.0) {
         const double durationSeconds = animation->durationTicks / animation->ticksPerSecond;
         animationTime = std::fmod(std::max(seconds, 0.0), durationSeconds) *
                         animation->ticksPerSecond;
