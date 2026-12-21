@@ -104,6 +104,10 @@ struct PhysicsWorld::Impl {
         bool grabable = false;
         std::array<float, 3> position{};
         std::array<float, 3> rotation{};
+        std::array<float, 3> previousPosition{};
+        std::array<float, 3> currentPosition{};
+        JPH::Quat previousRotation = JPH::Quat::sIdentity();
+        JPH::Quat currentRotation = JPH::Quat::sIdentity();
     };
 
     JoltRuntime& runtime;
@@ -209,6 +213,10 @@ struct PhysicsWorld::Impl {
     void setTransform(Body& body, const PhysicsBodyDesc& desc) {
         body.position = {desc.position[0], desc.position[1], desc.position[2]};
         body.rotation = {desc.rotation[0], desc.rotation[1], desc.rotation[2]};
+        body.previousPosition = body.position;
+        body.currentPosition = body.position;
+        body.previousRotation = toJoltRotation(desc.rotation);
+        body.currentRotation = body.previousRotation;
         system.GetBodyInterface().SetPositionAndRotation(
             body.id, JPH::RVec3(desc.position[0], desc.position[1], desc.position[2]),
             toJoltRotation(desc.rotation),
@@ -248,7 +256,20 @@ struct PhysicsWorld::Impl {
         }
     }
 
-    void writeTransforms(std::vector<PhysicsTransform>& transforms) {
+    void capturePreviousTransforms() {
+        JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
+        for (auto& [name, body] : bodies) {
+            if (!body.dynamic) continue;
+            JPH::RVec3 position;
+            JPH::Quat rotation;
+            bodyInterface.GetPositionAndRotation(body.id, position, rotation);
+            body.previousPosition = {
+                float(position.GetX()), float(position.GetY()), float(position.GetZ())};
+            body.previousRotation = rotation;
+        }
+    }
+
+    void writeTransforms(std::vector<PhysicsTransform>& transforms, float alpha) {
         transforms.clear();
         JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
         for (auto& [name, body] : bodies) {
@@ -256,8 +277,26 @@ struct PhysicsWorld::Impl {
             JPH::RVec3 position;
             JPH::Quat rotation;
             bodyInterface.GetPositionAndRotation(body.id, position, rotation);
-            const JPH::Vec3 euler = rotation.GetEulerAngles() / JPH::DegreesToRadians(1.0f);
-            body.position = {float(position.GetX()), float(position.GetY()), float(position.GetZ())};
+            body.currentPosition = {
+                float(position.GetX()), float(position.GetY()), float(position.GetZ())};
+            body.currentRotation = rotation;
+
+            const float blend = std::max(alpha, 0.0f);
+            JPH::Quat currentRotation = body.currentRotation;
+            if (body.previousRotation.Dot(currentRotation) < 0.0f)
+                currentRotation = -currentRotation;
+            const JPH::Quat interpolatedRotation =
+                (body.previousRotation * (1.0f - blend) +
+                 currentRotation * blend).Normalized();
+            const JPH::Vec3 euler = interpolatedRotation.GetEulerAngles() /
+                                    JPH::DegreesToRadians(1.0f);
+            body.position = {
+                body.previousPosition[0] +
+                    (body.currentPosition[0] - body.previousPosition[0]) * blend,
+                body.previousPosition[1] +
+                    (body.currentPosition[1] - body.previousPosition[1]) * blend,
+                body.previousPosition[2] +
+                    (body.currentPosition[2] - body.previousPosition[2]) * blend};
             body.rotation = {euler.GetX(), euler.GetY(), euler.GetZ()};
             PhysicsTransform transform;
             transform.name = name;
@@ -380,7 +419,9 @@ void PhysicsWorld::update(const std::vector<PhysicsBodyDesc>& bodies, float dt,
         impl->interpolateGrabTarget = false;
     }
     impl->accumulator = std::min(impl->accumulator + frameDt, 0.1f);
+    impl->capturePreviousTransforms();
     while (impl->accumulator >= kFixedStep) {
+        impl->capturePreviousTransforms();
         if (impl->grabTargetDuration > 0.0f) {
             impl->grabTargetBlend = std::min(
                 1.0f, impl->grabTargetBlend + kFixedStep / impl->grabTargetDuration);
@@ -391,7 +432,7 @@ void PhysicsWorld::update(const std::vector<PhysicsBodyDesc>& bodies, float dt,
         impl->system.Update(kFixedStep, 1, &impl->tempAllocator, &impl->jobSystem);
         impl->accumulator -= kFixedStep;
     }
-    impl->writeTransforms(transforms);
+    impl->writeTransforms(transforms, impl->accumulator / kFixedStep);
 }
 
 bool PhysicsWorld::raycast(const float origin[3], const float direction[3],

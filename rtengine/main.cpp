@@ -1346,13 +1346,19 @@ int activeDlssMode = 0;
     }
     nrd::RelaxSettings nrdDISettings{};
     nrdDISettings.enableAntiFirefly = true;
-    nrdDISettings.diffuseMaxAccumulatedFrameNum = 18;
+    nrdDISettings.diffuseMaxAccumulatedFrameNum = 13;
     nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 1;
-    nrdDISettings.specularMaxAccumulatedFrameNum = 15;
-    nrdDISettings.specularMaxFastAccumulatedFrameNum = 5;
+    nrdDISettings.historyFixFrameNum = 1;
+    nrdDISettings.specularMaxAccumulatedFrameNum = 8;
+    nrdDISettings.specularMaxFastAccumulatedFrameNum = 1;
     nrdDISettings.specularPrepassBlurRadius = 20.0f;
     nrdDISettings.specularPhiLuminance = 1.5f;
     nrdDISettings.atrousIterationNum = 4;
+    nrdDISettings.antilagSettings.accelerationAmount = 0.3f; // default (0.7f is also aggressive, test both)
+    nrdDISettings.antilagSettings.spatialSigmaScale  = 4.5f; // was 0.1f
+    nrdDISettings.antilagSettings.temporalSigmaScale = 0.5f; // was 0.2f
+    nrdDISettings.antilagSettings.resetAmount        = 0.5f; // uncomment to force stronger resets on large changes
+
     nrd::ReblurSettings nrdGISettings{};
     nrdGISettings.maxAccumulatedFrameNum = 5;
     nrdGISettings.maxFastAccumulatedFrameNum = 2;
@@ -1838,10 +1844,12 @@ for (auto& nd : bvhNodes)
                 settings.rectSize[0] = settings.rectSizePrev[0] = static_cast<uint16_t>(width);
                 settings.rectSize[1] = settings.rectSizePrev[1] = static_cast<uint16_t>(height);
                 settings.motionVectorScale[0] = settings.motionVectorScale[1] = 1.0f;
-                settings.cameraJitter[0] = u.jitter[0] / renderW;
-                settings.cameraJitter[1] = u.jitter[1] / renderH;
-                settings.cameraJitterPrev[0] = u.jitter[2] / renderW;
-                settings.cameraJitterPrev[1] = u.jitter[3] / renderH;
+                settings.motionVectorScale[2] = 0.0f;
+                settings.isMotionVectorInWorldSpace = false;
+                settings.cameraJitter[0] = u.jitter[0];
+                settings.cameraJitter[1] = u.jitter[1];
+                settings.cameraJitterPrev[0] = u.jitter[2];
+                settings.cameraJitterPrev[1] = u.jitter[3];
                 settings.denoisingRange = 50000.0f;
                 settings.timeDeltaBetweenFrames = dt * 1000.0f;
                 settings.frameIndex = frame;
@@ -1856,6 +1864,8 @@ for (auto& nd : bvhNodes)
                 std::fprintf(stderr, "NRD common settings rejected\n");
                 return 1;
             }
+            nrd::CommonSettings common = {};  // or your existing variable
+common.disocclusionThreshold = 0.01f;
         }
 
         // Solar DI writes its history in spatial, so route it directly to the ping-pong target.

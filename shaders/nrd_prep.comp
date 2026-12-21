@@ -45,7 +45,7 @@ vec2 getMotion(ivec2 p, vec4 nd) {
             dot(previousViewPosition, U.prevUp.xyz) /
                 (previousViewZ * dot(U.prevUp.xyz, U.prevUp.xyz)));
         vec2 previousUv = vec2(previousNdc.x * 0.5 + 0.5, 0.5 - previousNdc.y * 0.5);
-        vec2 currentUv = (vec2(p) + 0.5 + U.jitter.xy) / vec2(U.misc0.xy);
+        vec2 currentUv = (vec2(p) + 0.5) / vec2(U.misc0.xy);
         motion = previousUv - currentUv;
     }
     return motion;
