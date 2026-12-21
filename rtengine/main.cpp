@@ -1346,10 +1346,10 @@ int activeDlssMode = 0;
     }
     nrd::RelaxSettings nrdDISettings{};
     nrdDISettings.enableAntiFirefly = true;
-    nrdDISettings.diffuseMaxAccumulatedFrameNum = 13;
+    nrdDISettings.diffuseMaxAccumulatedFrameNum = 15;
     nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 1;
     nrdDISettings.historyFixFrameNum = 1;
-    nrdDISettings.specularMaxAccumulatedFrameNum = 8;
+    nrdDISettings.specularMaxAccumulatedFrameNum = 15;
     nrdDISettings.specularMaxFastAccumulatedFrameNum = 1;
     nrdDISettings.specularPrepassBlurRadius = 20.0f;
     nrdDISettings.specularPhiLuminance = 1.5f;
@@ -1360,7 +1360,7 @@ int activeDlssMode = 0;
     nrdDISettings.antilagSettings.resetAmount        = 0.5f; // uncomment to force stronger resets on large changes
 
     nrd::ReblurSettings nrdGISettings{};
-    nrdGISettings.maxAccumulatedFrameNum = 5;
+    nrdGISettings.maxAccumulatedFrameNum = 8;
     nrdGISettings.maxFastAccumulatedFrameNum = 2;
     nrdGISettings.maxStabilizedFrameNum = 0;
     nrdResult = nrdDIIntegration.SetDenoiserSettings(nrdDIId, &nrdDISettings);
