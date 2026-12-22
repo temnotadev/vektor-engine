@@ -117,6 +117,7 @@ struct Material {
     V3 color{1, 1, 1};
     int tex = -1, normal = -1;
     float metallic = 0.0f, smoothness = 0.5f, reflectivity = 0.0f;
+    float tiling = 1.0f;
     float ssrBlur = -1.0f;
     bool ssr = false;
 };
@@ -819,8 +820,9 @@ inline void buildScene(const World& w, Scene& s) {
                 V3 sp{sourcePositions[i].x * o.size.x, sourcePositions[i].y * o.size.y,
                       sourcePositions[i].z * o.size.z};
                 q[i] = rotateEuler(sp, o.rot) + o.pos;
-                uv[i][0] = sourceUV[i][0] * o.uvscale;
-                uv[i][1] = sourceUV[i][1] * o.uvscale;
+                const float uvScale = o.uvscale * (material ? material->tiling : 1.0f);
+                uv[i][0] = sourceUV[i][0] * uvScale;
+                uv[i][1] = sourceUV[i][1] * uvScale;
             }
             float worldArea = 0.5f * length(cross(q[1] - q[0], q[2] - q[0]));
             float uvArea = 0.5f * std::fabs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]));
@@ -1141,6 +1143,9 @@ private:
             else if (key == "smoothness") m.smoothness = value;
             else m.reflectivity = value;
             i += 2;
+        } else if (key == "tiling" && i + 1 < t.size()) {
+            m.tiling = num(t[i + 1], ln);
+            i += 2;
         } else if (key == "ssr" && i + 1 < t.size()) {
             if (t[i + 1] == "on" || t[i + 1] == "off") m.ssr = t[i + 1] == "on";
             else { err(ln, "ssr must be on or off"); return false; }
@@ -1260,7 +1265,7 @@ private:
             }
             w.texIds[t[1]] = layer;
         } else if (c == "material") {
-            if (!need(t, 2, ln, "material <id> [color r g b] [texture id|none] [normal id|none] [metallic v] [smoothness v] [reflectivity v] [ssr on|off] [ssr_blur 0..64]")) return;
+            if (!need(t, 2, ln, "material <id> [color r g b] [texture id|none] [normal id|none] [metallic v] [smoothness v] [reflectivity v] [tiling v] [ssr on|off] [ssr_blur 0..64]")) return;
             Material& material = w.materials[t[1]];
             for (size_t i = 2; i < t.size();) {
                 if (!materialOption(material, t, i, ln)) return;
