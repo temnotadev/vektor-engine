@@ -2,7 +2,7 @@
 # Vektor Engine (early beta)
 
 [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](https://choosealicense.com/licenses/mit/)
-Open Source game engine inspired by UE rendering techniques like ReSTIR DI from MegaLights, Hybrid RTGI from Lumen. Engine is fully royality free, and anyone can edit it without even credits to dev.
+Open Source game engine inspired by UE rendering techniques like ReSTIR DI from MegaLights, Hybrid RTGI from Lumen. Engine is fully royality free, and anyone can edit it, but must place credits.
 
 
 
