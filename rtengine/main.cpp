@@ -1351,13 +1351,13 @@ int activeDlssMode = 0;
     nrdDISettings.historyFixFrameNum = 1;
     nrdDISettings.specularMaxAccumulatedFrameNum = 15;
     nrdDISettings.specularMaxFastAccumulatedFrameNum = 1;
-    nrdDISettings.specularPrepassBlurRadius = 20.0f;
+    nrdDISettings.specularPrepassBlurRadius = 30.0f;
     nrdDISettings.specularPhiLuminance = 1.5f;
     nrdDISettings.atrousIterationNum = 4;
-    nrdDISettings.antilagSettings.accelerationAmount = 0.3f; // default (0.7f is also aggressive, test both)
+    nrdDISettings.antilagSettings.accelerationAmount = 0.8f; // default (0.7f is also aggressive, test both)
     nrdDISettings.antilagSettings.spatialSigmaScale  = 4.5f; // was 0.1f
-    nrdDISettings.antilagSettings.temporalSigmaScale = 0.5f; // was 0.2f
-    nrdDISettings.antilagSettings.resetAmount        = 0.5f; // uncomment to force stronger resets on large changes
+    nrdDISettings.antilagSettings.temporalSigmaScale = 0.3f; // was 0.2f
+    nrdDISettings.antilagSettings.resetAmount        = 0.8f; // uncomment to force stronger resets on large changes
 
     nrd::ReblurSettings nrdGISettings{};
     nrdGISettings.maxAccumulatedFrameNum = 8;
