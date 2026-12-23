@@ -30,13 +30,51 @@ vec4 encodeNormalRoughness(vec3 n, float roughness) {
     return vec4(encX, encY, signedRoughness * 0.5 + 0.5, 0.0);
 }
 
+vec3 rotateEuler(vec3 p, vec3 degrees) {
+    vec3 r = radians(degrees);
+    float cx = cos(r.x), sx = sin(r.x);
+    float cy = cos(r.y), sy = sin(r.y);
+    float cz = cos(r.z), sz = sin(r.z);
+    p = vec3(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
+    p = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+    return vec3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
+}
+
+vec3 inverseRotateEuler(vec3 p, vec3 degrees) {
+    vec3 r = radians(degrees);
+    float cx = cos(r.x), sx = sin(r.x);
+    float cy = cos(r.y), sy = sin(r.y);
+    float cz = cos(r.z), sz = sin(r.z);
+    p = vec3(p.x * cz + p.y * sz, -p.x * sz + p.y * cz, p.z);
+    p = vec3(p.x * cy - p.z * sy, p.y, p.x * sy + p.z * cy);
+    return vec3(p.x, p.y * cx + p.z * sx, -p.y * sx + p.z * cx);
+}
+
 float getViewZ(ivec2 p, vec4 nd) {
     return max(dot(primaryDir(uvec2(p)), U.camFwd.xyz) * nd.w, 1e-3);
 }
 
 vec2 getMotion(ivec2 p, vec4 nd) {
     vec2 motion = vec2(0.0);
-    vec3 previousViewPosition = worldPos(uvec2(p), nd.w) - U.prevPos.xyz;
+    vec3 currentPosition = worldPos(uvec2(p), nd.w);
+    vec3 previousPosition = currentPosition;
+    Hit hit;
+    if (tracePrimary(U.camPos.xyz, primaryDir(uvec2(p)), 1e4, hit)) {
+        uint objectId = tris[hit.prim].objectId;
+        if (objectId != 0xFFFFFFFFu && objectId < objectMotions.length()) {
+            ObjectMotion object = objectMotions[objectId];
+            vec3 currentSize = object.currentSize.xyz;
+            if (all(greaterThan(abs(currentSize), vec3(1e-6)))) {
+                vec3 local = (currentPosition - object.currentPos.xyz) / currentSize;
+                local = inverseRotateEuler(local, object.currentRot.xyz);
+                previousPosition = object.previousPos.xyz +
+                    rotateEuler(local * object.previousSize.xyz,
+                                object.previousRot.xyz);
+            }
+        }
+    }
+
+    vec3 previousViewPosition = previousPosition - U.prevPos.xyz;
     float previousViewZ = dot(previousViewPosition, U.prevFwd.xyz);
     if (previousViewZ > 1e-4) {
         vec2 previousNdc = vec2(

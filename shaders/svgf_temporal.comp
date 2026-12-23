@@ -1,0 +1,256 @@
+#version 460
+// SVGF-inspired spatiotemporal denoiser, pass 1: temporal accumulation + variance estimate.
+//
+// Two dispatch modes (push flags bit2):
+//   DI mode (bit2 = 0): half-resolution, z = 0 diffuse DI, z = 1 specular DI. Reads the half-res inputs
+//                       nrd_prep already builds; the result is upsampled by nrd_di_upsample afterwards.
+//   GI mode (bit2 = 1): full-resolution, single signal.
+// Multi-signal images are stored "tall": DI signal s at y = s * halfH, GI at y = 2 * halfH.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform FrameUBO {
+    vec4  camPos, camFwd, camRight, camUp;
+    vec4  prevPos, prevFwd, prevRight, prevUp;
+    uvec4 misc0;
+    uvec4 misc1;
+    vec4  params;
+    uvec4 misc2;
+    vec4  params2;
+    vec4  gridMin;
+    vec4  gridInvCell;
+    uvec4 gridDim;
+    uvec4 misc3;
+    uvec4 misc4;
+    vec4  params3;
+    vec4  skyZenith;
+    vec4  skyHorizon;
+    vec4  jitter;
+    vec4  ssrParams;
+    vec4  motionBlurParams;
+} U;
+
+layout(set = 0, binding = 1,  rgba32f)  uniform image2D gNDCur;
+layout(set = 0, binding = 2,  rgba32f)  uniform image2D gNDPrev;
+layout(set = 0, binding = 3,  rgba16f)  uniform image2D rawDI;        // half-res
+layout(set = 0, binding = 4,  rgba16f)  uniform image2D rawSpec;      // half-res
+layout(set = 0, binding = 5,  rgba16f)  uniform image2D rawGI;        // full-res
+layout(set = 0, binding = 9,  rgba16f)  uniform image2D histColPrev;  // rgb = filtered colour
+layout(set = 0, binding = 11, rgba16f)  uniform image2D histMomPrev;  // x = m1, y = m2, z = history length
+layout(set = 0, binding = 12, rgba16f)  uniform image2D histMomCur;
+layout(set = 0, binding = 13, rgba16f)  uniform image2D tmpA;         // rgb = colour, a = variance
+layout(set = 0, binding = 15, rgba32f)  uniform image2D geomOut;      // full-res: xyz = normal, w = viewZ
+layout(set = 0, binding = 16, rgba32f)  uniform image2D geomHalfCur;  // half-res
+layout(set = 0, binding = 17, rgba32f)  uniform image2D geomHalfPrev;
+layout(set = 0, binding = 18, rgb10_a2) uniform image2D halfNR;       // half-res oct normal + roughness
+layout(set = 0, binding = 19, r32f)     uniform image2D halfViewZ;
+
+layout(push_constant) uniform PC {
+    uvec4 a;   // x = reset history, y = iteration, z = step size, w = flags (bit0: read tmpB, bit1: last, bit2: GI mode)
+    vec4  b;   // x = max history length, y = phiColor, z = phiNormal, w = phiDepth
+} pc;
+
+const float RAY_EPS = 2e-3;
+const float SKY_Z   = 60000.0;
+
+bool giMode() { return (pc.a.w & 4u) != 0u; }
+uvec2 curSize() { return giMode() ? U.misc0.xy : (U.misc0.xy + 1u) / 2u; }
+int rowOffset(uint sig) {
+    uint hh = (U.misc0.y + 1u) / 2u;
+    return int(sig < 2u ? sig * hh : 2u * hh);
+}
+
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 decodeNormal(vec4 e) {
+    vec2 oct = vec2(e.x - e.y, e.x + e.y - 1.0);
+    float z = 1.0 - abs(oct.x) - abs(oct.y);
+    z = e.z < 0.5 ? -z : z;
+    return normalize(vec3(oct, z));
+}
+
+// contPx: continuous full-res pixel coordinate (pixel centre = k + 0.5), jitter already included.
+vec3 dirFromPx(vec2 contPx, vec3 fwd, vec3 right, vec3 up) {
+    vec2 ndc = vec2(2.0 * contPx.x / float(U.misc0.x) - 1.0,
+                    1.0 - 2.0 * contPx.y / float(U.misc0.y));
+    return normalize(fwd + ndc.x * right + ndc.y * up);
+}
+
+vec3 loadRaw(uint sig, ivec2 p) {
+    vec3 c = sig == 0u ? imageLoad(rawDI, p).rgb
+           : sig == 1u ? imageLoad(rawSpec, p).rgb
+                       : imageLoad(rawGI, p).rgb;
+    if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+    return max(c, vec3(0.0));
+}
+
+// Current-frame geometry. depth = viewZ in DI mode, ray distance in GI mode (only compared relatively).
+bool curGeom(ivec2 q, out vec3 n, out float depth) {
+    if (giMode()) {
+        vec4 nd = imageLoad(gNDCur, q);
+        if (nd.w <= 0.0) return false;
+        n = normalize(nd.xyz); depth = nd.w;
+        return true;
+    }
+    float vz = imageLoad(halfViewZ, q).x;
+    if (vz >= SKY_Z) return false;
+    n = decodeNormal(imageLoad(halfNR, q)); depth = vz;
+    return true;
+}
+
+// Per-tap history validation: plane distance + normal agreement against the previous frame's geometry.
+bool tapValid(ivec2 pp, vec3 p, vec3 n) {
+    if (any(lessThan(pp, ivec2(0))) || any(greaterThanEqual(pp, ivec2(curSize())))) return false;
+    vec3 pn, pPrev;
+    if (giMode()) {
+        vec4 pnd = imageLoad(gNDPrev, pp);
+        if (pnd.w <= 0.0) return false;
+        vec3 pd = dirFromPx(vec2(pp) + 0.5 + U.jitter.zw, U.prevFwd.xyz, U.prevRight.xyz, U.prevUp.xyz);
+        pPrev = U.prevPos.xyz + pd * pnd.w;
+        pn = normalize(pnd.xyz);
+    } else {
+        vec4 pg = imageLoad(geomHalfPrev, pp);
+        if (pg.w >= SKY_Z || pg.w <= 0.0) return false;
+        vec3 pd = dirFromPx(vec2(pp * 2) + 1.0 + U.jitter.zw, U.prevFwd.xyz, U.prevRight.xyz, U.prevUp.xyz);
+        pPrev = U.prevPos.xyz + pd * (pg.w / dot(pd, U.prevFwd.xyz));
+        pn = pg.xyz;
+    }
+    float dist = length(p - U.prevPos.xyz);
+    float pix = U.params2.w * (giMode() ? 1.0 : 2.0);
+    float tol = max(4.0 * RAY_EPS, dist * pix * 3.0);
+    return abs(dot(p - pPrev, n)) < tol && dot(pn, n) > 0.8;
+}
+
+// 5x5 cross-bilateral luminance moments, used while the temporal history is too short.
+vec2 spatialMoments(uint sig, ivec2 ip, vec3 n, float depth) {
+    float sumW = 0.0, s1 = 0.0, s2 = 0.0;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            ivec2 q = ip + ivec2(x, y);
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(curSize())))) continue;
+            vec3 qn; float qd;
+            if (!curGeom(q, qn, qd)) continue;
+            float wn = pow(max(dot(n, qn), 0.0), pc.b.z);
+            float wz = exp(-abs(qd - depth) / max(depth * 0.02, 0.02));
+            float w = wn * wz;
+            float l = luminance(loadRaw(sig, q));
+            sumW += w; s1 += w * l; s2 += w * l * l;
+        }
+    }
+    sumW = max(sumW, 1e-4);
+    return vec2(s1 / sumW, s2 / sumW);
+}
+
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy;
+    bool gi = giMode();
+    uint sig = gi ? 2u : gl_GlobalInvocationID.z;
+    if (any(greaterThanEqual(px, curSize())) || sig >= (gi ? 3u : 2u)) return;
+    ivec2 ip = ivec2(px);
+    ivec2 tp = ivec2(ip.x, ip.y + rowOffset(sig));
+    bool writesGeom = gi || sig == 0u;
+
+    vec3 n; float depth;
+    if (!curGeom(ip, n, depth)) {            // sky / invalid
+        if (writesGeom) {
+            if (gi) imageStore(geomOut, ip, vec4(0.0, 0.0, 1.0, SKY_Z));
+            else    imageStore(geomHalfCur, ip, vec4(0.0, 0.0, 1.0, SKY_Z));
+        }
+        imageStore(tmpA, tp, vec4(0.0));
+        imageStore(histMomCur, tp, vec4(0.0));
+        return;
+    }
+
+    vec3 dir = gi ? dirFromPx(vec2(ip) + 0.5 + U.jitter.xy, U.camFwd.xyz, U.camRight.xyz, U.camUp.xyz)
+                  : dirFromPx(vec2(ip * 2) + 1.0 + U.jitter.xy, U.camFwd.xyz, U.camRight.xyz, U.camUp.xyz);
+    float viewZ = gi ? max(dot(dir, U.camFwd.xyz) * depth, 1e-3) : depth;
+    vec3 p = U.camPos.xyz + dir * (gi ? depth : depth / dot(dir, U.camFwd.xyz));
+    if (writesGeom) {
+        if (gi) imageStore(geomOut, ip, vec4(n, viewZ));
+        else    imageStore(geomHalfCur, ip, vec4(n, viewZ));
+    }
+
+    vec3  c   = loadRaw(sig, ip);
+    float lum = luminance(c);
+
+    // ---- reproject (bilinear, per-tap validation) ----
+    vec3  histCol = vec3(0.0);
+    vec3  histMom = vec3(0.0);
+    float wsum = 0.0;
+    float conf = 1.0;
+    if (pc.a.x == 0u) {
+        vec3 v = p - U.prevPos.xyz;
+        float z = dot(v, U.prevFwd.xyz);
+        if (z > 1e-4) {
+            vec2 ndc = vec2(dot(v, U.prevRight.xyz) / (z * dot(U.prevRight.xyz, U.prevRight.xyz)),
+                            dot(v, U.prevUp.xyz)    / (z * dot(U.prevUp.xyz,    U.prevUp.xyz)));
+            vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+            vec2 fullPos = uv * vec2(U.misc0.xy) - U.jitter.zw;
+            vec2 fpos = gi ? fullPos - 0.5 : fullPos * 0.5 - 0.5;
+            ivec2 base = ivec2(floor(fpos));
+            vec2 f = fpos - vec2(base);
+            for (int dy = 0; dy <= 1; ++dy) {
+                for (int dx = 0; dx <= 1; ++dx) {
+                    ivec2 pp = base + ivec2(dx, dy);
+                    if (!tapValid(pp, p, n)) continue;
+                    float bw = (dx == 1 ? f.x : 1.0 - f.x) * (dy == 1 ? f.y : 1.0 - f.y);
+                    ivec2 hp = ivec2(pp.x, pp.y + rowOffset(sig));
+                    histCol += imageLoad(histColPrev, hp).rgb * bw;
+                    histMom += imageLoad(histMomPrev, hp).xyz * bw;
+                    wsum += bw;
+                }
+            }
+            if (wsum < 0.01) {               // 3x3 search around the nearest texel (disocclusion edges)
+                histCol = vec3(0.0); histMom = vec3(0.0); wsum = 0.0; conf = 0.5;   // low confidence
+                ivec2 nearest = ivec2(floor(fpos + 0.5));
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        ivec2 pp = nearest + ivec2(dx, dy);
+                        if (!tapValid(pp, p, n)) continue;
+                        ivec2 hp = ivec2(pp.x, pp.y + rowOffset(sig));
+                        histCol += imageLoad(histColPrev, hp).rgb;
+                        histMom += imageLoad(histMomPrev, hp).xyz;
+                        wsum += 1.0;
+                    }
+                }
+            }
+        }
+    }
+
+    float maxHist = sig == 1u ? max(4.0, pc.b.x * 0.35) : pc.b.x;   // specular reprojects worse -> shorter history
+    float len;
+    vec3 outCol;
+    vec2 mom;
+    if (wsum > 0.01) {
+        float invW = 1.0 / wsum;
+        histCol *= invW;
+        histMom *= invW;
+        float histLen = histMom.z * min(wsum, 1.0) * conf;                // partially valid history -> less trust
+
+        // Anti-firefly / anti-boil: clamp the new sample against what the history says is plausible.
+        if (histMom.z >= 4.0) {
+            float sigma = sqrt(max(histMom.y - histMom.x * histMom.x, 0.0));
+            float maxLum = histMom.x * 1.25 + 3.0 * sigma + 1e-3;
+            if (lum > maxLum) { c *= maxLum / lum; lum = maxLum; }
+        }
+
+        len = min(histLen + 1.0, maxHist);
+        float alpha = 1.0 / len;
+        outCol = mix(histCol, c, alpha);
+        mom = mix(histMom.xy, vec2(lum, lum * lum), alpha);
+    } else {
+        len = 1.0;
+        outCol = c;
+        mom = vec2(lum, lum * lum);
+    }
+
+    float variance;
+    if (len >= 4.0) {
+        variance = max(0.0, mom.y - mom.x * mom.x);
+    } else {
+        vec2 sm = spatialMoments(sig, ip, n, depth);
+        variance = max(0.0, sm.y - sm.x * sm.x);
+    }
+
+    imageStore(tmpA, tp, vec4(outCol, variance));
+    imageStore(histMomCur, tp, vec4(mom, len, 0.0));
+}

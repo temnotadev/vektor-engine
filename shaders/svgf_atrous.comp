@@ -1,0 +1,157 @@
+#version 460
+// SVGF-inspired spatiotemporal denoiser, pass 2: edge-avoiding a-trous wavelet filter,
+// guided by luminance variance, normals and depth gradients. Run once per iteration.
+// Iteration 0 also writes the filtered colour back as the next frame's temporal history;
+// the last iteration writes the denoised signals (DI at half-res -> upsampled later, GI at full-res).
+// Push flag bit2 selects GI (full-res, single signal) vs DI (half-res, z = 0 diffuse / z = 1 specular).
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform FrameUBO {
+    vec4  camPos, camFwd, camRight, camUp;
+    vec4  prevPos, prevFwd, prevRight, prevUp;
+    uvec4 misc0;
+    uvec4 misc1;
+    vec4  params;
+    uvec4 misc2;
+    vec4  params2;
+    vec4  gridMin;
+    vec4  gridInvCell;
+    uvec4 gridDim;
+    uvec4 misc3;
+    uvec4 misc4;
+    vec4  params3;
+    vec4  skyZenith;
+    vec4  skyHorizon;
+    vec4  jitter;
+    vec4  ssrParams;
+    vec4  motionBlurParams;
+} U;
+
+layout(set = 0, binding = 6,  rgba16f) uniform image2D outDI;        // half-res
+layout(set = 0, binding = 7,  rgba16f) uniform image2D outSpec;      // half-res
+layout(set = 0, binding = 8,  rgba16f) uniform image2D outGI;        // full-res
+layout(set = 0, binding = 10, rgba16f) uniform image2D histColCur;
+layout(set = 0, binding = 13, rgba16f) uniform image2D tmpA;
+layout(set = 0, binding = 14, rgba16f) uniform image2D tmpB;
+layout(set = 0, binding = 15, rgba32f) uniform image2D geomFull;
+layout(set = 0, binding = 16, rgba32f) uniform image2D geomHalf;
+
+layout(push_constant) uniform PC {
+    uvec4 a;   // x = reset history, y = iteration, z = step size, w = flags (bit0: read tmpB, bit1: last, bit2: GI mode)
+    vec4  b;   // x = max history length, y = phiColor, z = phiNormal, w = phiDepth
+} pc;
+
+const float SKY_Z = 60000.0;
+
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+bool giMode() { return (pc.a.w & 4u) != 0u; }
+bool srcIsB() { return (pc.a.w & 1u) != 0u; }
+bool isLast() { return (pc.a.w & 2u) != 0u; }
+uvec2 curSize() { return giMode() ? U.misc0.xy : (U.misc0.xy + 1u) / 2u; }
+int rowOffset(uint sig) {
+    uint hh = (U.misc0.y + 1u) / 2u;
+    return int(sig < 2u ? sig * hh : 2u * hh);
+}
+
+vec4 loadGeom(ivec2 q) { return giMode() ? imageLoad(geomFull, q) : imageLoad(geomHalf, q); }
+vec4 loadSrc(ivec2 tp) { return srcIsB() ? imageLoad(tmpB, tp) : imageLoad(tmpA, tp); }
+void storeDst(ivec2 tp, vec4 v) {
+    if (srcIsB()) imageStore(tmpA, tp, v); else imageStore(tmpB, tp, v);
+}
+void storeOut(uint sig, ivec2 ip, vec4 v) {
+    if (sig == 0u) imageStore(outDI, ip, v);
+    else if (sig == 1u) imageStore(outSpec, ip, v);
+    else imageStore(outGI, ip, v);
+}
+
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy;
+    bool gi = giMode();
+    uint sig = gi ? 2u : gl_GlobalInvocationID.z;
+    if (any(greaterThanEqual(px, curSize())) || sig >= (gi ? 3u : 2u)) return;
+    ivec2 ip = ivec2(px);
+    ivec2 size = ivec2(curSize());
+    int   yOff = rowOffset(sig);
+    ivec2 tp = ivec2(ip.x, ip.y + yOff);
+
+    vec4 g = loadGeom(ip);
+    if (g.w >= SKY_Z) {
+        if (pc.a.y == 0u) imageStore(histColCur, tp, vec4(0.0));
+        if (isLast()) storeOut(sig, ip, vec4(0.0));
+        else storeDst(tp, vec4(0.0));
+        return;
+    }
+    vec3  nC = g.xyz;
+    float zC = g.w;
+
+    vec4  cC = loadSrc(tp);
+    float lC = luminance(cC.rgb);
+
+    // Pre-filter the centre variance with a 3x3 gaussian to stabilise the luminance edge-stopping term.
+    float varC = 0.0;
+    {
+        const float k[3] = float[3](0.25, 0.5, 0.25);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec2 q = clamp(ip + ivec2(x, y), ivec2(0), size - 1);
+                varC += loadSrc(ivec2(q.x, q.y + yOff)).a * k[x + 1] * k[y + 1];
+            }
+        }
+    }
+    float lumSigma = pc.b.y * sqrt(max(varC, 0.0)) + 1e-4;
+
+    // Screen-space depth gradient (the smaller one-sided difference avoids blowing up on silhouettes).
+    vec2 grad;
+    {
+        float zl = loadGeom(clamp(ip + ivec2(-1, 0), ivec2(0), size - 1)).w;
+        float zr = loadGeom(clamp(ip + ivec2( 1, 0), ivec2(0), size - 1)).w;
+        float zu = loadGeom(clamp(ip + ivec2(0, -1), ivec2(0), size - 1)).w;
+        float zd = loadGeom(clamp(ip + ivec2(0,  1), ivec2(0), size - 1)).w;
+        float gx = abs(zr - zC) < abs(zC - zl) ? zr - zC : zC - zl;
+        float gy = abs(zd - zC) < abs(zC - zu) ? zd - zC : zC - zu;
+        grad = vec2(gx, gy);
+        if (abs(gx) > zC * 0.5) grad.x = 0.0;
+        if (abs(gy) > zC * 0.5) grad.y = 0.0;
+    }
+
+    // 3x3 a-trous kernel.
+    const float h[3] = float[3](0.25, 0.5, 0.25);
+
+    vec3  sumC = cC.rgb * (h[1] * h[1]);
+    float sumV = cC.a * (h[1] * h[1]) * (h[1] * h[1]);
+    float sumW = h[1] * h[1];
+
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            if (i == 0 && j == 0) continue;
+            ivec2 off = ivec2(i, j) * int(pc.a.z);
+            ivec2 q = ip + off;
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+
+            vec4 gq = loadGeom(q);
+            if (gq.w >= SKY_Z) continue;
+
+            float wn = pow(max(dot(nC, gq.xyz), 0.0), pc.b.z);
+            if (wn < 0.01) continue;                       // reject before touching the colour image
+            float denom = pc.b.w * abs(dot(grad, vec2(off))) + zC * 0.0015 + 1e-4;
+            float wz = exp(-abs(zC - gq.w) / denom);
+            if (wz < 0.01) continue;
+
+            vec4 cq = loadSrc(ivec2(q.x, q.y + yOff));
+            float wl = exp(-abs(lC - luminance(cq.rgb)) / lumSigma);
+
+            float w = h[i + 1] * h[j + 1] * wn * wz * wl;
+            sumC += cq.rgb * w;
+            sumV += cq.a * w * w;
+            sumW += w;
+        }
+    }
+
+    float invW = 1.0 / max(sumW, 1e-6);
+    vec4 outV = vec4(sumC * invW, sumV * invW * invW);
+
+    if (pc.a.y == 0u) imageStore(histColCur, tp, vec4(outV.rgb, 0.0));   // feed the 1st-iteration result back as history
+    if (isLast()) storeOut(sig, ip, vec4(outV.rgb, 1.0));
+    else storeDst(tp, outV);
+}

@@ -59,8 +59,16 @@ struct GpuTri {
     float uv2m[4];                                  
     uint32_t cache[4];                              
     float material[4];
+    uint32_t objectId, pad0, pad1, pad2;
 };
-static_assert(sizeof(GpuTri) == 144, "GpuTri must match the std430 Tri struct in common.glsl");
+static_assert(sizeof(GpuTri) == 160, "GpuTri must match the std430 Tri struct in common.glsl");
+
+struct GpuObjectMotion {
+    float currentPos[4], currentRot[4], currentSize[4];
+    float previousPos[4], previousRot[4], previousSize[4];
+};
+static_assert(sizeof(GpuObjectMotion) == 96,
+              "GpuObjectMotion must match the std430 ObjectMotion struct in common.glsl");
 
 enum LightType : uint32_t { LIGHT_TRI = 0, LIGHT_POINT = 1, LIGHT_SPOT = 2, LIGHT_DIR = 3 };
 struct GpuLight {                                   
@@ -111,6 +119,8 @@ struct Object {
     float friction = 0.2f;
     float restitution = 0.0f;
     bool grabable = false;
+    V3 previousPos{0, 0, 0}, previousRot{0, 0, 0}, previousSize{1, 1, 1};
+    bool previousTransformValid = false;
     double animationTime = 0.0;
 };
 struct Material {
@@ -583,6 +593,14 @@ struct World {
         }
         return p;
     }
+    void capturePreviousTransforms() {
+        for (Object& object : objects) {
+            object.previousPos = object.pos;
+            object.previousRot = object.rot;
+            object.previousSize = object.size;
+            object.previousTransformValid = true;
+        }
+    }
     void updatePhysics(float dt) {
         std::vector<PhysicsBodyDesc> bodies;
         bodies.reserve(objects.size());
@@ -706,6 +724,7 @@ struct World {
 
 struct Scene {
     std::vector<GpuTri> tris;
+    std::vector<GpuObjectMotion> objectMotion;
     std::vector<float> verts;                         
     std::vector<GpuLight> lights;
     bool truncated = false;
@@ -721,7 +740,7 @@ struct Scene {
     void addTri(V3 a, V3 b, V3 c, V3 albedo, V3 emission, const float uv[3][2], int layer, float footprint,
                 uint32_t wrapMode = 0u, uint32_t filterMode = 0u, int normalLayer = -1,
                 float metallic = 0.0f, float smoothness = 0.5f, float reflectivity = 0.0f, bool ssr = false,
-                float ssrBlur = -1.0f) {
+                float ssrBlur = -1.0f, uint32_t objectId = 0xFFFFFFFFu) {
         if (tris.size() >= MAX_TRIS) { truncated = true; return; }
         GpuTri t{};
         auto set4 = [](float* d, V3 v) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = 0; };
@@ -731,6 +750,7 @@ struct Scene {
         t.uv2m[0] = uv[2][0]; t.uv2m[1] = uv[2][1]; t.uv2m[2] = float(layer); t.uv2m[3] = footprint;
         t.material[0] = float(normalLayer); t.material[1] = metallic; t.material[2] = smoothness;
         t.material[3] = ssr ? -std::max(reflectivity, 0.001f) : reflectivity;
+        t.objectId = objectId;
         
         {
             V3 e0 = b - a, e1 = c - b, e2 = a - c;
@@ -786,7 +806,19 @@ struct Scene {
 };
 
 inline void buildScene(const World& w, Scene& s) {
-    for (const Object& o : w.objects) {
+    s.objectMotion.resize(w.objects.size());
+    for (size_t objectIndex = 0; objectIndex < w.objects.size(); ++objectIndex) {
+        const Object& o = w.objects[objectIndex];
+        GpuObjectMotion& motion = s.objectMotion[objectIndex];
+        const V3 previousPos = o.previousTransformValid ? o.previousPos : o.pos;
+        const V3 previousRot = o.previousTransformValid ? o.previousRot : o.rot;
+        const V3 previousSize = o.previousTransformValid ? o.previousSize : o.size;
+        setF3(motion.currentPos, o.pos); motion.currentPos[3] = 0.0f;
+        setF3(motion.currentRot, o.rot); motion.currentRot[3] = 0.0f;
+        setF3(motion.currentSize, o.size); motion.currentSize[3] = 0.0f;
+        setF3(motion.previousPos, previousPos); motion.previousPos[3] = 0.0f;
+        setF3(motion.previousRot, previousRot); motion.previousRot[3] = 0.0f;
+        setF3(motion.previousSize, previousSize); motion.previousSize[3] = 0.0f;
         if (o.collisionOnly) continue;
         const Mesh& m = w.meshes[o.mesh];
         const Material* material = nullptr;
@@ -847,7 +879,8 @@ inline void buildScene(const World& w, Scene& s) {
             s.addTri(q[0], q[1], q[2], triangleAlbedo, emitOn ? o.emit : V3{0, 0, 0},
                      uv, triangleLayer, footprint,
                      o.texClamp ? 1u : 0u, o.texNearest ? 1u : 0u, normalLayer,
-                     metallic, smoothness, reflectivity, ssr, ssrBlur);
+                     metallic, smoothness, reflectivity, ssr, ssrBlur,
+                     static_cast<uint32_t>(objectIndex));
         };
         if (m.hasFBX) {
             std::vector<FBXTrianglePose> pose;
