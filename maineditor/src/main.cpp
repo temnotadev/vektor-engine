@@ -553,6 +553,7 @@ static bool DrawMaterialEditor(Editor& ed, Material& material, const std::string
     changed |= ImGui::SliderFloat("Smoothness", &material.smoothness, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Metallic", &material.metallic, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Reflectivity", &material.reflectivity, 0.0f, 1.0f);
+    changed |= ImGui::DragFloat("Tiling", &material.tiling, 0.05f, 0.0f, 64.0f, "%.2f");
     changed |= ImGui::Checkbox("Reflections", &material.ssr);
     return changed;
 }
@@ -1538,7 +1539,7 @@ static bool LoadModelFile(Editor& ed, const std::string& path) {
         return false;
     }
 
-    ed.scene.models[id] = {path, false};
+    ed.scene.models[id] = {path, false, ""};
 
     Vec3 fwd = ed.camera.forward();
     Vec3 spawnPos = ed.camera.pos + fwd * 10.0f;
@@ -1630,6 +1631,7 @@ static void DrawInspectorObject(Editor& ed) {
     auto& o = ed.scene.objects[ed.selectedObj];
     static bool openTransform = true;
     static bool openAppearance = true;
+    static bool openFBXOptions = true;
     static bool openMaterial = false;
     static bool openPhysics = false;
 
@@ -1666,6 +1668,46 @@ static void DrawInspectorObject(Editor& ed) {
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
+
+    if (!o.modelId.empty()) {
+        if (ComponentHeader("FBX Options", &openFBXOptions, 2)) {
+            const std::vector<std::string>* animationNames =
+                ed.renderer.fbxAnimationNames(o.modelId);
+            auto modelIt = ed.scene.models.find(o.modelId);
+            if (animationNames && !animationNames->empty()) {
+                const char* preview = modelIt == ed.scene.models.end() ||
+                                      modelIt->second.animationClip.empty()
+                    ? "<default>"
+                    : modelIt->second.animationClip.c_str();
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::BeginCombo("Autostart Clip", preview)) {
+                    if (modelIt != ed.scene.models.end() &&
+                        ImGui::Selectable("<default>",
+                                          modelIt->second.animationClip.empty()) &&
+                        !modelIt->second.animationClip.empty()) {
+                        modelIt->second.animationClip.clear();
+                        o.animationClip.clear();
+                        ed.regenerate();
+                    }
+                    for (const std::string& clip : *animationNames) {
+                        if (modelIt != ed.scene.models.end() &&
+                            ImGui::Selectable(clip.c_str(),
+                                              modelIt->second.animationClip == clip) &&
+                            modelIt->second.animationClip != clip) {
+                            modelIt->second.animationClip = clip;
+                            o.animationClip.clear();
+                            ed.regenerate();
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            } else {
+                ImGui::TextDisabled("No animation clips");
+            }
+            ImGui::Dummy(ImVec2(0, 4));
+        }
+        ImGui::Dummy(ImVec2(0, 3));
+    }
 
     if (ComponentHeader("Material", &openMaterial, 2, gIcons.material)) {
         ImGui::Dummy(ImVec2(0, 2));
@@ -3170,6 +3212,7 @@ int main() {
                         materialParams.metallic = material->metallic;
                         materialParams.smoothness = material->smoothness;
                         materialParams.reflectivity = material->reflectivity;
+                        materialParams.tiling = material->tiling;
                     }
                     if (ed.renderer.hasFBXModel(prim))
                         ed.renderer.drawFBXModel(prim, M, color, o.materialTexIds, o.uvScale,

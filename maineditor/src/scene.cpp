@@ -11,6 +11,25 @@ static std::ostream& writeScriptPath(std::ostream& stream, const std::string& pa
     return stream << std::quoted(path);
 }
 
+static bool readScriptToken(std::istringstream& input, std::string& token) {
+    input >> std::ws;
+    if (input.peek() != '"') return static_cast<bool>(input >> token);
+    input.get();
+    token.clear();
+    char c;
+    while (input.get(c)) {
+        if (c == '\\' && input.peek() == '"') {
+            input.get(c);
+            token.push_back(c);
+        } else if (c == '"') {
+            return true;
+        } else {
+            token.push_back(c);
+        }
+    }
+    return false;
+}
+
 static void writePhysics(std::ostream& stream, const SceneObject& object) {
     if (!object.physicsEnabled) {
         if (object.collisionOnly) stream << " body off";
@@ -136,6 +155,10 @@ std::string Scene::generateScript() const {
             ss << "model " << id << " ";
             writeScriptPath(ss, e.path);
             if (e.raw) ss << " raw";
+            if (!e.animationClip.empty()) {
+                ss << " animation ";
+                writeScriptPath(ss, e.animationClip);
+            }
             ss << "\n";
         }
         ss << "\n";
@@ -149,6 +172,7 @@ std::string Scene::generateScript() const {
             if (m.metallic != 0.0f)     ss << " metallic " << m.metallic;
             if (m.smoothness != 0.5f)   ss << " smoothness " << m.smoothness;
             if (m.reflectivity != 0.0f) ss << " reflectivity " << m.reflectivity;
+            if (m.tiling != 1.0f)       ss << " tiling " << m.tiling;
             if (m.ssr)                  ss << " ssr on";
             if (m.ssrBlur >= 0.0f)      ss << " ssr_blur " << m.ssrBlur;
             ss << "\n";
@@ -197,6 +221,10 @@ std::string Scene::generateScript() const {
             ss << " rot " << o.rot.x << " " << o.rot.y << " " << o.rot.z;
         ss << " color " << o.color.x << " " << o.color.y << " " << o.color.z;
         if (!o.materialId.empty()) ss << " material " << o.materialId;
+        if (!o.animationClip.empty()) {
+            ss << " animation ";
+            writeScriptPath(ss, o.animationClip);
+        }
         if (o.uvScale != 1.0f)     ss << " uvscale " << o.uvScale;
         if (o.textureWrap == TextureWrapMode::Clamp) ss << " wrap clamp";
         if (o.textureFilter == TextureFilterMode::Nearest) ss << " filter nearest";
@@ -249,6 +277,7 @@ std::string Scene::generateScript() const {
     for (const auto& event : scriptEvents) {
         ss << "\non " << event.type;
         if (event.type == "key") ss << " " << event.key;
+        else if (event.type == "change") ss << " " << event.target;
         ss << "\n";
         for (const auto& command : event.commands) ss << "  " << command << "\n";
         ss << "end\n";
@@ -293,10 +322,13 @@ void Scene::loadScript(const std::string& text) {
             insideEvent = !eventType.empty();
             activeEvent = nullptr;
             if (eventType == "key" && ls >> key) {
-                scriptEvents.push_back({eventType, key, {}});
+                scriptEvents.push_back({eventType, key, {}, {}});
                 activeEvent = &scriptEvents.back();
             } else if (eventType == "frame") {
-                scriptEvents.push_back({eventType, {}, {}});
+                scriptEvents.push_back({eventType, {}, {}, {}});
+                activeEvent = &scriptEvents.back();
+            } else if (eventType == "change" && ls >> key) {
+                scriptEvents.push_back({eventType, {}, key, {}});
                 activeEvent = &scriptEvents.back();
             }
             continue;
@@ -340,6 +372,8 @@ void Scene::loadScript(const std::string& text) {
                     ls >> material.smoothness;
                 } else if (key == "reflectivity") {
                     ls >> material.reflectivity;
+                } else if (key == "tiling") {
+                    ls >> material.tiling;
                 } else if (key == "ssr_blur") {
                     ls >> material.ssrBlur;
                 } else if (key == "ssr") {
@@ -355,7 +389,10 @@ void Scene::loadScript(const std::string& text) {
             std::string id, path, opt;
             if (!(ls >> id >> std::quoted(path))) continue;
             ModelEntry e; e.path = path;
-            if (ls >> opt && opt == "raw") e.raw = true;
+            while (ls >> opt) {
+                if (opt == "raw") e.raw = true;
+                else if (opt == "animation") readScriptToken(ls, e.animationClip);
+            }
             models[id] = e;
         } else if (cmd == "sound") {
             SoundObject s;
@@ -473,6 +510,7 @@ void Scene::loadScript(const std::string& text) {
                 else if (key == "friction") ls >> o.friction;
                 else if (key == "restitution") ls >> o.restitution;
                 else if (key == "color") ls >> o.color.x >> o.color.y >> o.color.z;
+                else if (key == "animation") readScriptToken(ls, o.animationClip);
                 else if (key == "material") {
                     std::string materialId;
                     if (ls >> materialId) o.materialId = (materialId == "none") ? "" : materialId;
@@ -551,7 +589,15 @@ void Scene::loadScript(const std::string& text) {
             }
         } else if (cmd == "set") {
             std::string target, property, setting;
-            if (!(ls >> target >> property >> setting)) continue;
+            if (!(ls >> target >> property)) continue;
+            if (property == "animation") {
+                if (!readScriptToken(ls, setting)) continue;
+                for (auto& object : objects)
+                    if (object.name == target)
+                        object.animationClip = setting;
+                continue;
+            }
+            if (!(ls >> setting)) continue;
             if (property == "strict" && (setting == "on" || setting == "off")) {
                 for (auto& light : lights) {
                     if (light.name == target && light.type == LightType::Point)
@@ -579,6 +625,8 @@ void Scene::loadScript(const std::string& text) {
                     ls >> material.smoothness;
                 } else if (setting == "reflectivity") {
                     ls >> material.reflectivity;
+                } else if (setting == "tiling") {
+                    ls >> material.tiling;
                 } else if (setting == "ssr_blur") {
                     ls >> material.ssrBlur;
                 } else if (setting == "ssr") {
@@ -720,6 +768,18 @@ void runScriptCommands(Scene& scene, const ScriptEvent& event) {
                         light.strictAttenuation = xToken == "on";
                 continue;
             }
+            if (property == "animation") {
+                if (!readScriptToken(input, xToken)) continue;
+                for (auto& object : scene.objects) {
+                    if (object.name != target) continue;
+                    if (object.animationClip != xToken) {
+                        object.animationClip = xToken;
+                        scene.runChangeEvent(target);
+                    }
+                    break;
+                }
+                continue;
+            }
             if (property == "intensity") {
                 if (!(input >> xToken)) continue;
                 float intensity = 0.0f;
@@ -833,5 +893,11 @@ void Scene::runFrameEvents(float dt) {
     scriptVariables["$dt"] = dt;
     for (const auto& event : scriptEvents)
         if (event.type == "frame")
+            runScriptCommands(*this, event);
+}
+
+void Scene::runChangeEvent(const std::string& target) {
+    for (const auto& event : scriptEvents)
+        if (event.type == "change" && event.target == target)
             runScriptCommands(*this, event);
 }

@@ -36,6 +36,7 @@ struct Material {
     float metallic = 0.0f;
     float smoothness = 0.5f;
     float reflectivity = 0.0f;
+    float tiling = 1.0f;
     float ssrBlur = -1.0f;
     bool  ssr = false;
 };
@@ -47,6 +48,7 @@ struct SceneObject {
     bool        physicsEnabled = false;
     bool        physicsDynamic = false;
     std::string modelId;     
+    std::string animationClip;
     std::string materialId;  
     std::vector<std::string> materialTexIds;
     TextureWrapMode textureWrap = TextureWrapMode::Repeat;
@@ -77,6 +79,7 @@ struct Light {
 struct ModelEntry {
     std::string path;
     bool raw = false;
+    std::string animationClip;
 };
 
 
@@ -97,6 +100,7 @@ struct SoundObject {
 struct ScriptEvent {
     std::string type;
     std::string key;
+    std::string target;
     std::vector<std::string> commands;
 };
 
@@ -136,6 +140,7 @@ struct Scene {
     void        loadScript(const std::string& text);
     void        runKeyEvent(const std::string& key);
     void        runFrameEvents(float dt);
+    void        runChangeEvent(const std::string& target);
 };
 
 inline Mat4 modelMatrix(const SceneObject& o) {

@@ -59,16 +59,10 @@ struct GpuTri {
     float uv2m[4];                                  
     uint32_t cache[4];                              
     float material[4];
+    float previousP0[4], previousP1[4], previousP2[4];
     uint32_t objectId, pad0, pad1, pad2;
 };
-static_assert(sizeof(GpuTri) == 160, "GpuTri must match the std430 Tri struct in common.glsl");
-
-struct GpuObjectMotion {
-    float currentPos[4], currentRot[4], currentSize[4];
-    float previousPos[4], previousRot[4], previousSize[4];
-};
-static_assert(sizeof(GpuObjectMotion) == 96,
-              "GpuObjectMotion must match the std430 ObjectMotion struct in common.glsl");
+static_assert(sizeof(GpuTri) == 208, "GpuTri must match the std430 Tri struct in common.glsl");
 
 enum LightType : uint32_t { LIGHT_TRI = 0, LIGHT_POINT = 1, LIGHT_SPOT = 2, LIGHT_DIR = 3 };
 struct GpuLight {                                   
@@ -104,6 +98,14 @@ struct Mesh {
     FBXModelData fbx;
     bool hasFBX = false;
 };
+inline int selectedAnimationIndex(const FBXModelData& model,
+                                  const std::string& clip) {
+    if (clip.empty()) return model.activeAnimation;
+    for (size_t i = 0; i < model.animations.size(); ++i)
+        if (model.animations[i].name == clip)
+            return static_cast<int>(i);
+    return -1;
+}
 struct Object {
     std::string name; int mesh = 0;
     V3 pos{0, 0, 0}, rot{0, 0, 0}, size{1, 1, 1}, color{0.73f, 0.73f, 0.73f}, emit{0, 0, 0};
@@ -119,9 +121,12 @@ struct Object {
     float friction = 0.2f;
     float restitution = 0.0f;
     bool grabable = false;
+    std::string modelId;
+    std::string animationClip;
+    std::string previousAnimationClip;
     V3 previousPos{0, 0, 0}, previousRot{0, 0, 0}, previousSize{1, 1, 1};
     bool previousTransformValid = false;
-    double animationTime = 0.0;
+    double animationTime = 0.0, previousAnimationTime = 0.0;
 };
 struct Material {
     V3 color{1, 1, 1};
@@ -442,6 +447,7 @@ constexpr uint32_t MAX_UI_TEXT_CHARS = 64;
 struct World {
     std::vector<Mesh> meshes;
     std::map<std::string, int> meshIndex, modelByKey;
+    std::map<std::string, std::string> modelAnimationClips;
     std::vector<Object> objects;
     std::vector<LightDef> lights;
     std::vector<SoundDef> sounds;
@@ -496,6 +502,7 @@ struct World {
     }
     void clearScene() {                               
         objects.clear(); lights.clear(); shaders.clear(); ui.clear(); materials.clear(); vars.clear(); texIds.clear(); spawnCounter = 0; dirty = true; gpuFrameMs = 0.0f;
+        modelAnimationClips.clear();
         audio.stopAll();
         audio.unloadAll();
         sounds.clear();
@@ -598,6 +605,22 @@ struct World {
             object.previousPos = object.pos;
             object.previousRot = object.rot;
             object.previousSize = object.size;
+            object.previousAnimationTime = object.animationTime;
+            object.previousAnimationClip = object.animationClip;
+            if (object.previousAnimationClip.empty() && !object.modelId.empty()) {
+                const auto modelClip = modelAnimationClips.find(object.modelId);
+                if (modelClip != modelAnimationClips.end())
+                    object.previousAnimationClip = modelClip->second;
+            }
+            if (object.previousAnimationClip.empty() &&
+                object.mesh >= 0 &&
+                object.mesh < static_cast<int>(meshes.size())) {
+                const FBXModelData& fbx = meshes[static_cast<size_t>(object.mesh)].fbx;
+                if (fbx.activeAnimation >= 0 &&
+                    static_cast<size_t>(fbx.activeAnimation) < fbx.animations.size())
+                    object.previousAnimationClip =
+                        fbx.animations[static_cast<size_t>(fbx.activeAnimation)].name;
+            }
             object.previousTransformValid = true;
         }
     }
@@ -645,9 +668,17 @@ struct World {
         for (Object& object : objects) {
             if (object.mesh < 0 || object.mesh >= static_cast<int>(meshes.size())) continue;
             const Mesh& mesh = meshes[static_cast<size_t>(object.mesh)];
-            if (!mesh.hasFBX || mesh.fbx.activeAnimation < 0 ||
-                static_cast<size_t>(mesh.fbx.activeAnimation) >= mesh.fbx.animations.size()) continue;
-            const FBXAnimation& animation = mesh.fbx.animations[static_cast<size_t>(mesh.fbx.activeAnimation)];
+            if (!mesh.hasFBX) continue;
+            std::string selectedClip = object.animationClip;
+            if (selectedClip.empty() && !object.modelId.empty()) {
+                const auto modelClip = modelAnimationClips.find(object.modelId);
+                if (modelClip != modelAnimationClips.end())
+                    selectedClip = modelClip->second;
+            }
+            const int animationIndex = selectedAnimationIndex(mesh.fbx, selectedClip);
+            if (animationIndex < 0 ||
+                static_cast<size_t>(animationIndex) >= mesh.fbx.animations.size()) continue;
+            const FBXAnimation& animation = mesh.fbx.animations[static_cast<size_t>(animationIndex)];
             if (!(animation.durationTicks > 0.0) || !(animation.ticksPerSecond > 0.0)) continue;
             const double duration = animation.durationTicks / animation.ticksPerSecond;
             object.animationTime = std::fmod(object.animationTime + dt, duration);
@@ -724,7 +755,6 @@ struct World {
 
 struct Scene {
     std::vector<GpuTri> tris;
-    std::vector<GpuObjectMotion> objectMotion;
     std::vector<float> verts;                         
     std::vector<GpuLight> lights;
     bool truncated = false;
@@ -737,7 +767,8 @@ struct Scene {
     bool proxyMode = false;   
     V3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f};
 
-    void addTri(V3 a, V3 b, V3 c, V3 albedo, V3 emission, const float uv[3][2], int layer, float footprint,
+    void addTri(V3 a, V3 b, V3 c, V3 previousA, V3 previousB, V3 previousC,
+                V3 albedo, V3 emission, const float uv[3][2], int layer, float footprint,
                 uint32_t wrapMode = 0u, uint32_t filterMode = 0u, int normalLayer = -1,
                 float metallic = 0.0f, float smoothness = 0.5f, float reflectivity = 0.0f, bool ssr = false,
                 float ssrBlur = -1.0f, uint32_t objectId = 0xFFFFFFFFu) {
@@ -745,6 +776,8 @@ struct Scene {
         GpuTri t{};
         auto set4 = [](float* d, V3 v) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = 0; };
         set4(t.p0, a); set4(t.p1, b); set4(t.p2, c); set4(t.albedo, albedo); set4(t.emission, emission);
+        set4(t.previousP0, previousA); set4(t.previousP1, previousB);
+        set4(t.previousP2, previousC);
         t.emission[3] = ssrBlur; // Emission alpha is unused by shaders.
         t.uv01[0] = uv[0][0]; t.uv01[1] = uv[0][1]; t.uv01[2] = uv[1][0]; t.uv01[3] = uv[1][1];
         t.uv2m[0] = uv[2][0]; t.uv2m[1] = uv[2][1]; t.uv2m[2] = float(layer); t.uv2m[3] = footprint;
@@ -806,19 +839,15 @@ struct Scene {
 };
 
 inline void buildScene(const World& w, Scene& s) {
-    s.objectMotion.resize(w.objects.size());
     for (size_t objectIndex = 0; objectIndex < w.objects.size(); ++objectIndex) {
         const Object& o = w.objects[objectIndex];
-        GpuObjectMotion& motion = s.objectMotion[objectIndex];
         const V3 previousPos = o.previousTransformValid ? o.previousPos : o.pos;
         const V3 previousRot = o.previousTransformValid ? o.previousRot : o.rot;
         const V3 previousSize = o.previousTransformValid ? o.previousSize : o.size;
-        setF3(motion.currentPos, o.pos); motion.currentPos[3] = 0.0f;
-        setF3(motion.currentRot, o.rot); motion.currentRot[3] = 0.0f;
-        setF3(motion.currentSize, o.size); motion.currentSize[3] = 0.0f;
-        setF3(motion.previousPos, previousPos); motion.previousPos[3] = 0.0f;
-        setF3(motion.previousRot, previousRot); motion.previousRot[3] = 0.0f;
-        setF3(motion.previousSize, previousSize); motion.previousSize[3] = 0.0f;
+        const double previousAnimationTime = o.previousTransformValid
+            ? o.previousAnimationTime : o.animationTime;
+        const std::string previousAnimationClip = o.previousTransformValid
+            ? o.previousAnimationClip : o.animationClip;
         if (o.collisionOnly) continue;
         const Mesh& m = w.meshes[o.mesh];
         const Material* material = nullptr;
@@ -844,14 +873,21 @@ inline void buildScene(const World& w, Scene& s) {
             ssr = material->ssr;
         }
         if (emissive) layer = -1;
-        auto appendTriangle = [&](const V3 sourcePositions[3], const float sourceUV[3][2],
+        auto appendTriangle = [&](const V3 sourcePositions[3],
+                                  const V3 previousSourcePositions[3],
+                                  const float sourceUV[3][2],
                                   unsigned int materialIndex) {
-            V3 q[3];
+            V3 q[3], previousQ[3];
             float uv[3][2];
             for (int i = 0; i < 3; ++i) {
                 V3 sp{sourcePositions[i].x * o.size.x, sourcePositions[i].y * o.size.y,
                       sourcePositions[i].z * o.size.z};
                 q[i] = rotateEuler(sp, o.rot) + o.pos;
+                V3 previousSp{
+                    previousSourcePositions[i].x * previousSize.x,
+                    previousSourcePositions[i].y * previousSize.y,
+                    previousSourcePositions[i].z * previousSize.z};
+                previousQ[i] = rotateEuler(previousSp, previousRot) + previousPos;
                 const float uvScale = o.uvscale * (material ? material->tiling : 1.0f);
                 uv[i][0] = sourceUV[i][0] * uvScale;
                 uv[i][1] = sourceUV[i][1] * uvScale;
@@ -876,26 +912,56 @@ inline void buildScene(const World& w, Scene& s) {
                     triangleLayer = fbxMaterial.textureLayer;
                 }
             }
-            s.addTri(q[0], q[1], q[2], triangleAlbedo, emitOn ? o.emit : V3{0, 0, 0},
-                     uv, triangleLayer, footprint,
+            s.addTri(q[0], q[1], q[2], previousQ[0], previousQ[1], previousQ[2],
+                     triangleAlbedo, emitOn ? o.emit : V3{0, 0, 0}, uv,
+                     triangleLayer, footprint,
                      o.texClamp ? 1u : 0u, o.texNearest ? 1u : 0u, normalLayer,
                      metallic, smoothness, reflectivity, ssr, ssrBlur,
                      static_cast<uint32_t>(objectIndex));
         };
         if (m.hasFBX) {
             std::vector<FBXTrianglePose> pose;
-            if (evaluateFBXAnimation(m.fbx, o.animationTime, pose)) {
-                for (const FBXTrianglePose& triangle : pose) {
+            std::vector<FBXTrianglePose> previousPose;
+            std::string selectedClip = o.animationClip;
+            if (selectedClip.empty() && !o.modelId.empty()) {
+                const auto modelClip = w.modelAnimationClips.find(o.modelId);
+                if (modelClip != w.modelAnimationClips.end())
+                    selectedClip = modelClip->second;
+            }
+            const int animationIndex = selectedAnimationIndex(m.fbx, selectedClip);
+            std::string previousSelectedClip = previousAnimationClip;
+            if (previousSelectedClip.empty() && !o.modelId.empty()) {
+                const auto modelClip = w.modelAnimationClips.find(o.modelId);
+                if (modelClip != w.modelAnimationClips.end())
+                    previousSelectedClip = modelClip->second;
+            }
+            const int previousAnimationIndex =
+                selectedAnimationIndex(m.fbx, previousSelectedClip);
+            if (evaluateFBXAnimation(m.fbx, o.animationTime, pose, false,
+                                     animationIndex)) {
+                evaluateFBXAnimation(m.fbx, previousAnimationTime, previousPose,
+                                     false, previousAnimationIndex);
+                if (previousPose.size() != pose.size()) previousPose = pose;
+                for (size_t triangleIndex = 0; triangleIndex < pose.size(); ++triangleIndex) {
+                    const FBXTrianglePose& triangle = pose[triangleIndex];
+                    const FBXTrianglePose& previousTriangle = previousPose[triangleIndex];
                     V3 positions[3];
+                    V3 previousPositions[3];
                     for (int i = 0; i < 3; ++i)
                         positions[i] = {triangle.positions[i].x, triangle.positions[i].y,
                                         triangle.positions[i].z};
-                    appendTriangle(positions, triangle.uv, triangle.materialIndex);
+                    for (int i = 0; i < 3; ++i)
+                        previousPositions[i] = {
+                            previousTriangle.positions[i].x,
+                            previousTriangle.positions[i].y,
+                            previousTriangle.positions[i].z};
+                    appendTriangle(positions, previousPositions, triangle.uv,
+                                   triangle.materialIndex);
                 }
             }
         } else {
             for (const MTri& triangle : m.tris)
-                appendTriangle(triangle.p, triangle.uv, 0);
+                appendTriangle(triangle.p, triangle.p, triangle.uv, 0);
         }
     }
     for (const LightDef& d : w.lights) {
@@ -914,7 +980,9 @@ inline void buildScene(const World& w, Scene& s) {
     if (s.tris.empty()) {                             
         const float uv[3][2] = {{0, 0}, {0, 0}, {0, 0}};
         s.dummy = true;
-        s.addTri({0, -1000, 0}, {0, -1000, 0}, {0, -1000, 0}, {0, 0, 0}, {0, 0, 0}, uv, -1, 0);
+        s.addTri({0, -1000, 0}, {0, -1000, 0}, {0, -1000, 0},
+                 {0, -1000, 0}, {0, -1000, 0}, {0, -1000, 0},
+                 {0, 0, 0}, {0, 0, 0}, uv, -1, 0);
         s.dummy = false;
     }
     if (s.bmin.x > s.bmax.x) { s.bmin = {-1, -1, -1}; s.bmax = {1, 1, 1}; }   
@@ -940,9 +1008,9 @@ class Script {
 public:
     struct Line { int no; std::string text; };
     struct Event {
-        enum Kind { Start, Key, Every, Frame, Collide } kind = Start;
+        enum Kind { Start, Key, Every, Frame, Collide, Change } kind = Start;
         int key = -1; float interval = 1.0f, acc = 0.0f;
-        std::string a, b;                                       
+        std::string a, b, target;
         std::set<std::pair<std::string, std::string>> active;   
         std::vector<Line> lines;
     };
@@ -984,7 +1052,9 @@ public:
                 else if (kind == "key" && tk.size() > 2) {
                     e.kind = Event::Key; e.key = keyFromName(tk[2]);
                     if (e.key < 0) { err(no, "unknown key '" + tk[2] + "'"); continue; }
-                } else { err(no, "bad event, expected: on start | on key K | on every S | on frame | on collide A B"); continue; }
+                } else if (kind == "change" && tk.size() > 2) {
+                    e.kind = Event::Change; e.target = tk[2];
+                } else { err(no, "bad event, expected: on start | on key K | on every S | on frame | on collide A B | on change OBJECT"); continue; }
                 events.push_back(e);
                 cur = &events.back();
                 inBlock = true;
@@ -1000,6 +1070,11 @@ public:
 
     void runStart() { for (auto& e : events) if (e.kind == Event::Start) run(e); }
     void fireKey(int key) { for (auto& e : events) if (e.kind == Event::Key && e.key == key) run(e); }
+    void fireChange(const std::string& target) {
+        for (auto& e : events)
+            if (e.kind == Event::Change && e.target == target)
+                run(e);
+    }
     void update(float dt) {
         for (auto& e : events) {
             if (e.kind == Event::Every) {
@@ -1305,8 +1380,21 @@ private:
             }
             w.dirty = true;
         } else if (c == "model") {
-            if (!need(t, 3, ln, "model <id> <file.obj|file.fbx> [raw]")) return;
-            bool raw = t.size() > 3 && t[3] == "raw";
+            if (!need(t, 3, ln, "model <id> <file.obj|file.fbx> [raw] [animation clip|none]")) return;
+            bool raw = false;
+            std::string animationClip;
+            for (size_t i = 3; i < t.size();) {
+                if (t[i] == "raw") {
+                    raw = true;
+                    ++i;
+                } else if (t[i] == "animation" && i + 1 < t.size()) {
+                    animationClip = t[i + 1];
+                    i += 2;
+                } else {
+                    err(ln, "bad model option '" + t[i] + "'");
+                    return;
+                }
+            }
             std::string path = w.resolve(t[2]);
             std::string extension = std::filesystem::path(path).extension().string();
             std::transform(extension.begin(), extension.end(), extension.begin(),
@@ -1374,6 +1462,16 @@ private:
                 it = w.modelByKey.find(key);
             }
             w.meshIndex[t[1]] = it->second;
+            if (animationClip.empty() || animationClip == "none") {
+                w.modelAnimationClips.erase(t[1]);
+            } else {
+                const Mesh& mesh = w.meshes[it->second];
+                if (!mesh.hasFBX || selectedAnimationIndex(mesh.fbx, animationClip) < 0) {
+                    err(ln, "unknown animation clip '" + animationClip + "'");
+                    return;
+                }
+                w.modelAnimationClips[t[1]] = animationClip;
+            }
         } else if (c == "collider") {
             if (!need(t, 2, ln, "collider <name> [pos x y z] [rot x y z] [size x y z] [body off|static|dynamic] [grabable on|off]")) return;
             Object o;
@@ -1398,6 +1496,19 @@ private:
                 else if (k == "friction" && i + 1 < t.size()) { o.friction = num(t[i + 1], ln); i += 2; }
                 else if (k == "restitution" && i + 1 < t.size()) { o.restitution = num(t[i + 1], ln); i += 2; }
                 else if (k == "grabable" && i + 1 < t.size()) { o.grabable = isOn(t[i + 1]); i += 2; }
+                else if (k == "animation" && i + 1 < t.size()) {
+                    const Mesh& mesh = w.meshes[o.mesh];
+                    if (!mesh.hasFBX) {
+                        err(ln, "animation is only supported by FBX models");
+                    } else if (t[i + 1] == "none") {
+                        o.animationClip.clear();
+                    } else if (selectedAnimationIndex(mesh.fbx, t[i + 1]) < 0) {
+                        err(ln, "unknown animation clip '" + t[i + 1] + "'");
+                    } else {
+                        o.animationClip = t[i + 1];
+                    }
+                    i += 2;
+                }
                 else { err(ln, "bad collider option '" + k + "'"); valid = false; break; }
             }
             if (!valid) return;
@@ -1405,12 +1516,13 @@ private:
             w.objects.push_back(o);
             w.dirty = true;
         } else if (c == "spawn") {
-            if (!need(t, 3, ln, "spawn <name> <mesh> [pos x y z] [rot x y z] [size x y z|scale s] [color r g b] [tex id] [material id] [mattex index textureId] [uvscale s] [wrap repeat|clamp] [filter linear|nearest] [emit r g b] [body off|static|dynamic] [grabable on|off] [mass m] [friction f] [restitution r]")) return;
+            if (!need(t, 3, ln, "spawn <name> <mesh> [pos x y z] [rot x y z] [size x y z|scale s] [color r g b] [tex id] [material id] [mattex index textureId] [animation clip|none] [uvscale s] [wrap repeat|clamp] [filter linear|nearest] [emit r g b] [body off|static|dynamic] [grabable on|off] [mass m] [friction f] [restitution r]")) return;
             auto mi = w.meshIndex.find(t[2]);
             if (mi == w.meshIndex.end()) { err(ln, "unknown mesh '" + t[2] + "' (cube, quad, sphere, or a model id)"); return; }
             Object o;
             o.mesh = mi->second;
             o.name = t[1];
+            if (w.meshes[o.mesh].hasFBX) o.modelId = t[2];
             if (!o.name.empty() && o.name.back() == '#') o.name = o.name.substr(0, o.name.size() - 1) + std::to_string(++w.spawnCounter);
             bool colorSet = false;
             for (size_t i = 3; i < t.size();) {
@@ -1536,6 +1648,24 @@ private:
                 else if (p == "friction") o->friction = num(t[3], ln);
                 else if (p == "restitution") o->restitution = num(t[3], ln);
                 else if (p == "grabable") o->grabable = isOn(t[3]);
+                else if (p == "animation") {
+                    const Mesh& mesh = w.meshes[o->mesh];
+                    if (!mesh.hasFBX) {
+                        err(ln, "animation is only supported by FBX models");
+                    } else if (t[3] == "none") {
+                        const std::string previous = o->animationClip;
+                        o->animationClip.clear();
+                        o->animationTime = 0.0;
+                        if (!previous.empty()) fireChange(o->name);
+                    } else if (selectedAnimationIndex(mesh.fbx, t[3]) < 0) {
+                        err(ln, "unknown animation clip '" + t[3] + "'");
+                    } else {
+                        const std::string previous = o->animationClip;
+                        o->animationClip = t[3];
+                        o->animationTime = 0.0;
+                        if (previous != o->animationClip) fireChange(o->name);
+                    }
+                }
                 else if (p == "tex") {
                     if (t[3] == "none") o->tex = -1;
                     else { auto ti = w.texIds.find(t[3]); if (ti == w.texIds.end()) err(ln, "unknown texture '" + t[3] + "'"); else o->tex = ti->second; }

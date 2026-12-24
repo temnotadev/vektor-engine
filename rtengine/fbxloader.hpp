@@ -101,4 +101,5 @@ bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
 // (node local transforms exactly as stored in the file).
 bool evaluateFBXAnimation(const FBXModelData& model, double seconds,
                           std::vector<FBXTrianglePose>& out,
-                          bool bindPoseOnly = false);
+                          bool bindPoseOnly = false,
+                          int animationIndex = -1);

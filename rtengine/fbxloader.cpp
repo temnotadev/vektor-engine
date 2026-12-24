@@ -342,14 +342,17 @@ bool loadFBXModel(const std::string& path, bool fit, FBXModelData& out,
 }
 
 bool evaluateFBXAnimation(const FBXModelData& model, double seconds,
-                          std::vector<FBXTrianglePose>& out, bool bindPoseOnly) {
+                          std::vector<FBXTrianglePose>& out, bool bindPoseOnly,
+                          int animationIndex) {
     out.clear();
     if (model.nodes.empty() || model.triangles.empty()) return false;
 
     const FBXAnimation* animation = nullptr;
-    if (!bindPoseOnly && model.activeAnimation >= 0 &&
-        static_cast<size_t>(model.activeAnimation) < model.animations.size())
-        animation = &model.animations[static_cast<size_t>(model.activeAnimation)];
+    const int selectedAnimation = animationIndex >= 0
+        ? animationIndex : model.activeAnimation;
+    if (!bindPoseOnly && selectedAnimation >= 0 &&
+        static_cast<size_t>(selectedAnimation) < model.animations.size())
+        animation = &model.animations[static_cast<size_t>(selectedAnimation)];
 
     double animationTime = 0.0;
     if (animation && animation->durationTicks > 0.0 && animation->ticksPerSecond > 0.0) {

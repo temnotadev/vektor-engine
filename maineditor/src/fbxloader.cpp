@@ -66,6 +66,13 @@ bool loadFBX(const std::string& path, FBXModelData& out, std::string* error) {
 
     FBXModelData loaded;
     loaded.hasAnimations = scene->HasAnimations();
+    loaded.animationNames.reserve(scene->mNumAnimations);
+    for (unsigned int i = 0; i < scene->mNumAnimations; ++i) {
+        const aiAnimation* animation = scene->mAnimations[i];
+        loaded.animationNames.push_back(animation->mName.length
+            ? animation->mName.C_Str()
+            : "Animation " + std::to_string(i + 1));
+    }
     const std::filesystem::path modelDirectory = std::filesystem::path(path).parent_path();
     loaded.materials.reserve(scene->mNumMaterials);
     for (unsigned int i = 0; i < scene->mNumMaterials; ++i) {

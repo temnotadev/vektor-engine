@@ -285,6 +285,7 @@ bool Renderer::loadModelFBX(const std::string& id, const std::string& path) {
     if (boundsMin.x > boundsMax.x) { boundsMin = Vec3(-0.5f, -0.5f, -0.5f); boundsMax = Vec3(0.5f, 0.5f, 0.5f); }
     fbxMeshes_[id] = std::move(parts);
     fbxMaterials_[id] = std::move(data.materials);
+    fbxAnimationNames_[id] = std::move(data.animationNames);
     if (data.hasAnimations) fbxHasAnimations_[id] = true;
     meshBounds_[id] = {boundsMin, boundsMax};
     return true;
@@ -293,6 +294,11 @@ bool Renderer::loadModelFBX(const std::string& id, const std::string& path) {
 const std::vector<FBXMaterialInfo>* Renderer::fbxMaterials(const std::string& id) const {
     const auto it = fbxMaterials_.find(id);
     return it == fbxMaterials_.end() ? nullptr : &it->second;
+}
+
+const std::vector<std::string>* Renderer::fbxAnimationNames(const std::string& id) const {
+    const auto it = fbxAnimationNames_.find(id);
+    return it == fbxAnimationNames_.end() ? nullptr : &it->second;
 }
 
 void Renderer::deleteFBXModel(const std::string& id) {
@@ -306,6 +312,7 @@ void Renderer::deleteFBXModel(const std::string& id) {
         fbxMeshes_.erase(it);
     }
     fbxMaterials_.erase(id);
+    fbxAnimationNames_.erase(id);
     fbxHasAnimations_.erase(id);
     meshBounds_.erase(id);
 }
@@ -487,7 +494,7 @@ void Renderer::drawMesh(const std::string& meshId, const Mat4& model, const Vec3
     glUniform1i(glGetUniformLocation(program_, "uUnlit"), 0);
     glUniformMatrix4fv(glGetUniformLocation(program_, "uModel"), 1, GL_FALSE, model.m);
     glUniform3f(glGetUniformLocation(program_, "uColor"), color.x, color.y, color.z);
-    glUniform2f(glGetUniformLocation(program_, "uUVScale"), uvScale, uvScale);
+    glUniform2f(glGetUniformLocation(program_, "uUVScale"), uvScale * material.tiling, uvScale * material.tiling);
     glUniform1f(glGetUniformLocation(program_, "uMetallic"), material.metallic);
     glUniform1f(glGetUniformLocation(program_, "uSmoothness"), material.smoothness);
     glUniform1f(glGetUniformLocation(program_, "uReflectivity"), material.reflectivity);
@@ -536,7 +543,8 @@ void Renderer::drawFBXModel(const std::string& modelId, const Mat4& model, const
     glUniform1i(glGetUniformLocation(program_, "uUnlit"), 0);
     glUniformMatrix4fv(glGetUniformLocation(program_, "uModel"), 1, GL_FALSE, model.m);
     glUniform3f(glGetUniformLocation(program_, "uColor"), color.x, color.y, color.z);
-    glUniform2f(glGetUniformLocation(program_, "uUVScale"), uvScale, uvScale);
+    const float effectiveUvScale = uvScale * (materialOverride ? materialOverride->tiling : 1.0f);
+    glUniform2f(glGetUniformLocation(program_, "uUVScale"), effectiveUvScale, effectiveUvScale);
     glUniform1i(glGetUniformLocation(program_, "uTex"), 0);
     glUniform1i(glGetUniformLocation(program_, "uNormalTex"), 1);
     glUniform1f(glGetUniformLocation(program_, "uMetallic"), materialOverride ? materialOverride->metallic : 0.0f);

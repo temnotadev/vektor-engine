@@ -970,8 +970,6 @@ int activeDlssMode = 0;
     
     Buffer vbufRT = createBuffer(size_t(MAX_TRIS) * 9 * sizeof(float), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true);
     Buffer triBuf = createBuffer(size_t(MAX_TRIS) * 2 * sizeof(GpuTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
-    Buffer motionBuf = createBuffer(size_t(MAX_TRIS) * sizeof(GpuObjectMotion),
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Buffer lightBuf = createBuffer(size_t(MAX_LIGHTS) * sizeof(GpuLight), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Buffer aliasBuf = createBuffer(size_t(MAX_LIGHTS) * 8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     
@@ -1116,8 +1114,8 @@ int activeDlssMode = 0;
     }
 
     
-    const uint32_t NB = 57;
-    auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 54 || i == 56; };
+    const uint32_t NB = 56;
+    auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 54; };
     std::array<VkDescriptorSetLayoutBinding, NB> lb{};
     for (uint32_t i = 0; i < NB; ++i) {
         lb[i].binding = i; lb[i].descriptorCount = 1; lb[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -1165,7 +1163,6 @@ int activeDlssMode = 0;
         bufInfo[22] = {cellBuf.buf, 0, VK_WHOLE_SIZE};
         bufInfo[25] = {lightBvhBuf.buf, 0, VK_WHOLE_SIZE};
         bufInfo[54] = {uiBuf.buf, 0, VK_WHOLE_SIZE};
-        bufInfo[56] = {motionBuf.buf, 0, VK_WHOLE_SIZE};
         VkImageView views[14] = {gND[cur].view, gND[prev].view, gAlbedo.view, resInit.view, resT[cur].view, resT[prev].view,
                                  resSpatial.view, gi[cur].view, gi[prev].view, finalImg.view, dirAcc[cur].view, dirAcc[prev].view, lit[cur].view, lit[prev].view};
         VkDescriptorImageInfo imgInfo[14];
@@ -1477,8 +1474,6 @@ int activeDlssMode = 0;
         inst[1].instanceCustomIndex = numFullTris;
         std::memcpy(instBuf.map, inst, sizeof(inst));
         std::memcpy(triBuf.map, sc.tris.data(), sc.tris.size() * sizeof(GpuTri));
-        std::memcpy(motionBuf.map, sc.objectMotion.data(),
-                    sc.objectMotion.size() * sizeof(GpuObjectMotion));
         uint32_t nl = (uint32_t)sc.lights.size();
         auto mid = std::stable_partition(sc.lights.begin(), sc.lights.end(),
                                  [](const GpuLight& L) { return L.type == LIGHT_DIR; });

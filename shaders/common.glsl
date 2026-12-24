@@ -34,8 +34,13 @@ struct Tri {
     vec4 uv2m;   
     uvec4 cache; 
     vec4 material;
+    vec4 previousP0;
+    vec4 previousP1;
+    vec4 previousP2;
     uint objectId;
-    uint pad;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 layout(set = 0, binding = 2, std430) readonly buffer TriBuf   { Tri  tris[];     };
 
@@ -112,18 +117,6 @@ struct BVHNode { vec3 bmin; float power; vec3 bmax; uint leftOrLight; uint right
 layout(set = 0, binding = 25, std430) readonly buffer BVHBuf { BVHNode bvhNodes[]; };
 layout(set = 0, binding = 35, rgba16f) uniform image2D gMaterial;
 layout(set = 0, binding = 36, rgba16f) uniform image2D directSpec;
-
-struct ObjectMotion {
-    vec4 currentPos;
-    vec4 currentRot;
-    vec4 currentSize;
-    vec4 previousPos;
-    vec4 previousRot;
-    vec4 previousSize;
-};
-layout(set = 0, binding = 56, std430) readonly buffer ObjectMotionBuf {
-    ObjectMotion objectMotions[];
-};
 
 
 

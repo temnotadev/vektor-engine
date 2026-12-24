@@ -17,6 +17,7 @@ struct FBXMeshPart {
 struct FBXModelData {
     std::vector<FBXMaterialInfo> materials;
     std::vector<FBXMeshPart> parts;
+    std::vector<std::string> animationNames;
     bool hasAnimations = false;
 };
 
