@@ -443,6 +443,21 @@ struct UiElement {
 constexpr uint32_t MAX_UI_ELEMENTS = 64;
 constexpr uint32_t MAX_UI_TEXT_CHARS = 64;
 
+// Unlit text placed in the world. Drawn in composite.comp, so it is not lit,
+// not shadowed, and does not cast light.
+struct TextDef {
+    std::string name, text;
+    V3 pos{0, 0, 0}, rot{0, 0, 0}, color{1, 1, 1};
+    float size = 0.5f;          // line height in world units
+    float emission = 1.0f;      // 1 = exact colour, above 1 = hotter, below 1 = dimmer
+    float alpha = 1.0f;
+    bool billboard = false;     // always faces the camera
+    bool onTop = false;         // ignores depth
+    bool visible = true;
+};
+constexpr uint32_t MAX_WORLD_TEXTS = 64;
+constexpr uint32_t MAX_WORLD_TEXT_CHARS = 64;
+
 
 struct World {
     std::vector<Mesh> meshes;
@@ -453,6 +468,7 @@ struct World {
     std::vector<SoundDef> sounds;
     std::vector<CustomShader> shaders;
     std::vector<UiElement> ui;
+    std::vector<TextDef> texts;
     std::map<std::string, Material> materials;
     std::map<std::string, int> texIds, texByPath;     
     int texCount = 0;
@@ -501,7 +517,7 @@ struct World {
         for (Mesh m : {makeCube(), makeQuad(), makeSphere()}) { meshIndex[m.name] = (int)meshes.size(); meshes.push_back(m); }
     }
     void clearScene() {                               
-        objects.clear(); lights.clear(); shaders.clear(); ui.clear(); materials.clear(); vars.clear(); texIds.clear(); spawnCounter = 0; dirty = true; gpuFrameMs = 0.0f;
+        objects.clear(); lights.clear(); shaders.clear(); ui.clear(); texts.clear(); materials.clear(); vars.clear(); texIds.clear(); spawnCounter = 0; dirty = true; gpuFrameMs = 0.0f;
         modelAnimationClips.clear();
         audio.stopAll();
         audio.unloadAll();
@@ -1143,7 +1159,10 @@ private:
 
     
     static std::string stripComment(const std::string& s) {
+        bool quoted = false;
         for (size_t i = 0; i < s.size(); ++i) {
+            if (s[i] == '"' && (i == 0 || s[i - 1] != '\\')) quoted = !quoted;
+            if (quoted) continue;
             bool boundary = i == 0 || std::isspace((unsigned char)s[i - 1]);
             if (boundary && (s[i] == '#' || (s[i] == '/' && i + 1 < s.size() && s[i + 1] == '/'))) return s.substr(0, i);
         }
@@ -1228,6 +1247,8 @@ private:
     LightDef* findLight(const std::string& n) { for (auto& l : w.lights) if (l.name == n) return &l; return nullptr; }
     SoundDef* findSound(const std::string& n) { for (auto& s : w.sounds) if (s.name == n) return &s; return nullptr; }
 
+    TextDef* findText(const std::string& n) { for (auto& x : w.texts) if (x.name == n) return &x; return nullptr; }
+
     bool materialOption(Material& m, const std::vector<std::string>& t, size_t& i, int ln) {
         const std::string& key = t[i];
         if (key == "color" && i + 3 < t.size()) {
@@ -1277,6 +1298,7 @@ private:
             return true;
         });
         if (a != w.objects.end() || b != w.lights.end() || c != w.sounds.end()) w.dirty = true;
+        w.texts.erase(std::remove_if(w.texts.begin(), w.texts.end(), [&](const TextDef& x) { return match(x.name); }), w.texts.end());
         w.objects.erase(a, w.objects.end());
         w.lights.erase(b, w.lights.end());
         w.sounds.erase(c, w.sounds.end());
@@ -1357,6 +1379,29 @@ private:
             } else {
                 err(ln, "usage: ui panel|text|stats|show|hide|remove ...");
             }
+        } else if (c == "text") {
+            const char* usage = "text <id> x y z size r g b \"text\" [rot x y z] [emit v] [alpha v] [billboard] [ontop]";
+            if (!need(t, 10, ln, usage)) return;
+            TextDef x;
+            x.name = t[1];
+            if (!x.name.empty() && x.name.back() == '#') x.name = x.name.substr(0, x.name.size() - 1) + std::to_string(++w.spawnCounter);
+            x.pos = vec3(t, 2, ln);
+            x.size = num(t[5], ln);
+            x.color = vec3(t, 6, ln);
+            x.text = t[9];
+            for (size_t i = 10; i < t.size(); ++i) {
+                if (t[i] == "rot" && i + 3 < t.size()) { x.rot = vec3(t, i + 1, ln); i += 3; }
+                else if (t[i] == "emit" && i + 1 < t.size()) x.emission = std::max(0.0f, num(t[++i], ln));
+                else if (t[i] == "alpha" && i + 1 < t.size()) x.alpha = std::clamp(num(t[++i], ln), 0.0f, 1.0f);
+                else if (t[i] == "billboard") x.billboard = true;
+                else if (t[i] == "ontop") x.onTop = true;
+                else { err(ln, std::string("usage: ") + usage); return; }
+            }
+            if (!(x.size > 0.0f)) { err(ln, "text size must be positive"); return; }
+            if (x.text.size() > MAX_WORLD_TEXT_CHARS) { err(ln, "text is limited to 64 characters"); return; }
+            if (TextDef* old = findText(x.name)) *old = std::move(x);
+            else if (w.texts.size() < MAX_WORLD_TEXTS) w.texts.push_back(std::move(x));
+            else err(ln, "too many text objects (max 64)");
         } else if (c == "texture") {
             if (!need(t, 3, ln, "texture <id> <image>")) return;
             std::string path = w.resolve(t[2]);
@@ -1619,6 +1664,18 @@ private:
                 if (i != t.size()) { err(ln, "unexpected value after material property"); return; }
                 it->second = updated;
                 w.dirty = true;
+            } else if (TextDef* x = findText(t[1])) {
+                if (p == "pos" && t.size() >= 6) x->pos = vec3(t, 3, ln);
+                else if (p == "rot" && t.size() >= 6) x->rot = vec3(t, 3, ln);
+                else if (p == "color" && t.size() >= 6) x->color = vec3(t, 3, ln);
+                else if (p == "emit") x->emission = std::max(0.0f, num(t[3], ln));
+                else if (p == "alpha") x->alpha = std::clamp(num(t[3], ln), 0.0f, 1.0f);
+                else if (p == "size") x->size = std::max(0.001f, num(t[3], ln));
+                else if (p == "text") x->text = t[3].substr(0, MAX_WORLD_TEXT_CHARS);
+                else if (p == "billboard") x->billboard = isOn(t[3]);
+                else if (p == "ontop") x->onTop = isOn(t[3]);
+                else if (p == "visible") x->visible = isOn(t[3]);
+                else err(ln, "bad property '" + p + "' for a text");
             } else if (Object* o = findObj(t[1])) {
                 if (p == "pos" && t.size() >= 6) o->pos = vec3(t, 3, ln);
                 else if (p == "rot" && t.size() >= 6) o->rot = vec3(t, 3, ln);
@@ -1714,7 +1771,8 @@ private:
         } else if (c == "move" || c == "rotate") {
             if (!need(t, 5, ln, "move|rotate <name> dx dy dz")) return;
             V3 d = vec3(t, 2, ln);
-            if (Object* o = findObj(t[1])) { if (c == "move") o->pos = o->pos + d; else o->rot = o->rot + d; w.dirty = true; }
+            if (TextDef* x = findText(t[1])) { if (c == "move") x->pos = x->pos + d; else x->rot = x->rot + d; }
+            else if (Object* o = findObj(t[1])) { if (c == "move") o->pos = o->pos + d; else o->rot = o->rot + d; w.dirty = true; }
             else if (LightDef* l = findLight(t[1])) { if (c == "move") l->pos = l->pos + d; else err(ln, "cannot rotate a light, use: set <name> dir x y z"); w.dirty = true; }
             else if (SoundDef* s = findSound(t[1])) { if (c == "move") s->pos = s->pos + d; else err(ln, "cannot rotate a sound"); }
             else err(ln, "no object or light named '" + t[1] + "'");

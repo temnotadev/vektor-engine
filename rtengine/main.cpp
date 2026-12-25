@@ -1,5 +1,3 @@
-
-
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
@@ -86,11 +84,28 @@ constexpr uint32_t UI_FONT_WIDTH = 48;
 constexpr uint32_t UI_FONT_HEIGHT = 48;
 constexpr uint32_t UI_FONT_WORDS_PER_ROW = (UI_FONT_WIDTH + 3) / 4;
 constexpr uint32_t UI_FONT_ATLAS_WORDS = UI_FONT_GLYPH_COUNT * UI_FONT_HEIGHT * UI_FONT_WORDS_PER_ROW;
+struct WorldTextGpu {
+    float origin[4];   // xyz = centre, w = line height (world units)
+    float right[4];    // xyz = X axis, w = text width (font units)
+    float up[4];       // xyz = Y axis, w = emission
+    float color[4];
+    uint32_t meta[4];  // x = char count, y = billboard, z = on top
+    uint32_t chars[MAX_WORLD_TEXT_CHARS / 4];
+};
+static_assert(sizeof(WorldTextGpu) == 144, "WorldTextGpu must match the std430 WorldText struct");
+struct WorldTextFrameData {
+    uint32_t count;
+    uint32_t padding[3];
+    uint32_t advances[UI_FONT_GLYPH_COUNT + 1];
+    WorldTextGpu texts[MAX_WORLD_TEXTS];
+};
+static_assert(offsetof(WorldTextFrameData, texts) == 400, "WorldTextFrameData must match the std430 UiBuffer tail");
 struct UiGpuBuffer {
     uint32_t count;
     uint32_t padding[3];
     UiGpuElement elements[MAX_UI_ELEMENTS];
     uint32_t fontAtlas[UI_FONT_ATLAS_WORDS];
+    WorldTextFrameData world;
 };
 struct UiGpuFrameData {
     uint32_t count;
@@ -1746,6 +1761,44 @@ for (auto& nd : bvhNodes)
         const size_t uiFrameDataSize = offsetof(UiGpuFrameData, elements) +
                                        uiData.count * sizeof(UiGpuElement);
         std::memcpy(uiBuf.map, &uiData, uiFrameDataSize);
+
+        // World-space text, sorted far to near so transparent text blends correctly.
+        WorldTextFrameData textData{};
+        for (uint32_t g = 0; g < UI_FONT_GLYPH_COUNT; ++g)
+            textData.advances[g] = g_uiFontAtlasReady ? g_uiFontAdvances[g] : 6u;
+        std::vector<const TextDef*> sortedTexts;
+        for (const TextDef& x : world.texts)
+            if (x.visible && x.alpha > 0.0f && !x.text.empty()) sortedTexts.push_back(&x);
+        std::sort(sortedTexts.begin(), sortedTexts.end(), [&](const TextDef* a, const TextDef* b) {
+            if (a->onTop != b->onTop) return b->onTop;
+            return length(a->pos - cam.pos) > length(b->pos - cam.pos);
+        });
+        for (const TextDef* x : sortedTexts) {
+            if (textData.count >= MAX_WORLD_TEXTS) break;
+            WorldTextGpu& g = textData.texts[textData.count++];
+            const V3 right = rotateEuler({1, 0, 0}, x->rot), up = rotateEuler({0, 1, 0}, x->rot);
+            const uint32_t n = static_cast<uint32_t>(std::min<size_t>(x->text.size(), MAX_WORLD_TEXT_CHARS));
+            float width = 0.0f;
+            for (uint32_t c = 0; c < n; ++c) {
+                uint32_t ch = static_cast<unsigned char>(x->text[c]);
+                if (ch < UI_FONT_FIRST_CHAR || ch >= UI_FONT_FIRST_CHAR + UI_FONT_GLYPH_COUNT) ch = '?';
+                g.chars[c / 4] |= ch << ((c % 4) * 8);
+                width += static_cast<float>(textData.advances[ch - UI_FONT_FIRST_CHAR]);
+            }
+            const float origin[4] = {x->pos.x, x->pos.y, x->pos.z, x->size};
+            const float axisX[4] = {right.x, right.y, right.z, width};
+            const float axisY[4] = {up.x, up.y, up.z, x->emission};
+            const float color[4] = {x->color.x, x->color.y, x->color.z, x->alpha};
+            std::memcpy(g.origin, origin, sizeof(origin));
+            std::memcpy(g.right, axisX, sizeof(axisX));
+            std::memcpy(g.up, axisY, sizeof(axisY));
+            std::memcpy(g.color, color, sizeof(color));
+            g.meta[0] = n;
+            g.meta[1] = x->billboard ? 1u : 0u;
+            g.meta[2] = x->onTop ? 1u : 0u;
+        }
+        std::memcpy(static_cast<uint8_t*>(uiBuf.map) + offsetof(UiGpuBuffer, world), &textData,
+                    offsetof(WorldTextFrameData, texts) + textData.count * sizeof(WorldTextGpu));
         
         for (auto& s : world.sounds) {
             if (!s.spatial || !world.audio.isPlaying(s.name)) continue;
@@ -1972,6 +2025,7 @@ common.disocclusionThreshold = 0.01f;
         if (i == 8) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, 9);
         else if (i == 9) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, 11);
         else vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, (uint32_t)i + 1);
+#ifdef RTENGINE_HAS_DLSS
         if (i == 8 && dlssActive && !nrdEnabled) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, nrdPrepPipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, playout, 0, 1, &sets[frame & 1], 0, nullptr);
@@ -1979,6 +2033,7 @@ common.disocclusionThreshold = 0.01f;
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                  0, 1, &mb, 0, nullptr, 0, nullptr);
         }
+#endif
         if (i == 8 && nrdEnabled) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, nrdPrepPipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, playout, 0, 1, &sets[frame & 1], 0, nullptr);

@@ -68,6 +68,7 @@ std::string Scene::makeUniqueName(const std::string& prefix) const {
         for (auto& o : objects) if (o.name == c) { found = true; break; }
         if (!found) for (auto& l : lights) if (l.name == c) { found = true; break; }
         if (!found) for (auto& s : sounds) if (s.name == c) { found = true; break; }
+        if (!found) for (auto& t : texts) if (t.name == c) { found = true; break; }
         if (!found) return c;
         ++n;
     }
@@ -135,6 +136,18 @@ void Scene::removeSound(int idx) {
         audio->unload(sounds[idx].name);
     }
     sounds.erase(sounds.begin() + idx);
+}
+
+int Scene::addText(Vec3 pos) {
+    if ((int)texts.size() >= MAX_SCENE_TEXTS) return -1;
+    TextObject t;
+    t.name = makeUniqueName("text");
+    t.pos = pos;
+    texts.push_back(t);
+    return (int)texts.size() - 1;
+}
+void Scene::removeText(int idx) {
+    if (idx >= 0 && idx < (int)texts.size()) texts.erase(texts.begin() + idx);
 }
 
 std::string Scene::generateScript() const {
@@ -270,6 +283,24 @@ std::string Scene::generateScript() const {
                 break;
         }
     }
+    if (!texts.empty()) ss << "\n";
+    for (const auto& t : texts) {
+        std::string safe;
+        for (char c : t.text) {
+            if (c == '"') safe += "\\\"";
+            else if (c != '\\' && c != '\n' && c != '\r') safe += c;
+        }
+        ss << "text " << t.name << " " << t.pos.x << " " << t.pos.y << " " << t.pos.z
+           << " " << t.size << " " << t.color.x << " " << t.color.y << " " << t.color.z
+           << " \"" << safe << "\"";
+        if (t.rot.x != 0.0f || t.rot.y != 0.0f || t.rot.z != 0.0f)
+            ss << " rot " << t.rot.x << " " << t.rot.y << " " << t.rot.z;
+        if (t.emission != 1.0f) ss << " emit " << t.emission;
+        if (t.alpha != 1.0f)    ss << " alpha " << t.alpha;
+        if (t.billboard)        ss << " billboard";
+        if (t.onTop)            ss << " ontop";
+        ss << "\n";
+    }
     for (const auto& command : uiCommands) ss << command << "\n";
     if (!uiCommands.empty()) ss << "\n";
     for (const auto& global : scriptGlobals) ss << global << "\n";
@@ -287,6 +318,7 @@ std::string Scene::generateScript() const {
 
 void Scene::loadScript(const std::string& text) {
     objects.clear(); lights.clear(); sounds.clear(); scriptEvents.clear(); scriptGlobals.clear(); uiCommands.clear(); scriptVariables.clear();
+    texts.clear();
     textures.clear(); materials.clear(); models.clear();
     playerController = false;
     playerGravity = true;
@@ -303,7 +335,10 @@ void Scene::loadScript(const std::string& text) {
     while (std::getline(stream, raw)) {
         
         size_t cpos = std::string::npos;
+        bool quoted = false;
         for (size_t i = 0; i < raw.size(); ++i) {
+            if (raw[i] == '"' && (i == 0 || raw[i-1] != '\\')) quoted = !quoted;
+            if (quoted) continue;
             if (i == 0 || raw[i-1] == ' ' || raw[i-1] == '\t') {
                 if (raw[i] == '#') { cpos = i; break; }
                 if (i+1 < raw.size() && raw[i] == '/' && raw[i+1] == '/') { cpos = i; break; }
@@ -341,6 +376,20 @@ void Scene::loadScript(const std::string& text) {
             if (first != std::string::npos && activeEvent)
                 activeEvent->commands.push_back(raw.substr(first));
             continue;
+        } else if (cmd == "text") {
+            TextObject t;
+            if (!(ls >> t.name >> t.pos.x >> t.pos.y >> t.pos.z >> t.size
+                     >> t.color.x >> t.color.y >> t.color.z) ||
+                !readScriptToken(ls, t.text)) continue;
+            std::string key;
+            while (ls >> key) {
+                if (key == "rot") ls >> t.rot.x >> t.rot.y >> t.rot.z;
+                else if (key == "emit") ls >> t.emission;
+                else if (key == "alpha") ls >> t.alpha;
+                else if (key == "billboard") t.billboard = true;
+                else if (key == "ontop") t.onTop = true;
+            }
+            texts.push_back(t);
         } else if (cmd == "ui") {
             uiCommands.push_back(raw);
         } else if (cmd == "var") {
@@ -681,6 +730,13 @@ void setPosition(Scene& scene, const std::string& target, const Vec3& value, boo
             return;
         }
     }
+    for (auto& text : scene.texts) {
+        if (text.name == target) {
+            if (relative) text.pos += value;
+            else text.pos = value;
+            return;
+        }
+    }
     for (auto& sound : scene.sounds) {
         if (sound.name == target) {
             if (relative) sound.pos += value;
@@ -761,6 +817,28 @@ void runScriptCommands(Scene& scene, const ScriptEvent& event) {
         } else if (operation == "set") {
             std::string target, property, xToken, yToken, zToken;
             if (!(input >> target >> property)) continue;
+            TextObject* label = nullptr;
+            for (auto& t : scene.texts) if (t.name == target) label = &t;
+            if (label && property != "pos") {
+                std::string token;
+                if (!readScriptToken(input, token)) continue;
+                const bool on = token == "on" || token == "true" || token == "1";
+                float v = 0.0f, y = 0.0f, z = 0.0f;
+                const bool number = scriptNumber(token, scene.scriptVariables, v);
+                if (property == "text") label->text = token.substr(0, MAX_TEXT_CHARS);
+                else if (property == "billboard") label->billboard = on;
+                else if (property == "ontop") label->onTop = on;
+                else if (property == "visible") label->visible = on;
+                else if (property == "emit" && number) label->emission = std::max(0.0f, v);
+                else if (property == "alpha" && number) label->alpha = std::clamp(v, 0.0f, 1.0f);
+                else if (property == "size" && number) label->size = std::max(0.001f, v);
+                else if ((property == "color" || property == "rot") && number &&
+                         input >> yToken >> zToken &&
+                         scriptNumber(yToken, scene.scriptVariables, y) &&
+                         scriptNumber(zToken, scene.scriptVariables, z))
+                    (property == "color" ? label->color : label->rot) = Vec3(v, y, z);
+                continue;
+            }
             if (property == "strict") {
                 if (!(input >> xToken) || (xToken != "on" && xToken != "off")) continue;
                 for (auto& light : scene.lights)

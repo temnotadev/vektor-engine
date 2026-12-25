@@ -63,6 +63,7 @@ static EditorIcons gIcons;
 
 static ImFont* gFontBody = nullptr;
 static ImFont* gFontSemibold = nullptr;
+static ImFont* gFontWorld = nullptr;   // large raster for world text preview
 static ImFont* gFontMono = nullptr;
 
 bool LoadUIAsset(const std::string& filename, GLuint& outTex) {
@@ -293,7 +294,7 @@ struct Camera {
     }
 };
 
-enum class PlaceMode { None, Cube, Sphere, Collider, PointLight, SpotLight, Sound };
+enum class PlaceMode { None, Cube, Sphere, Collider, PointLight, SpotLight, Sound, Text };
 enum class GizmoMode { Move, Scale };
 enum class GizmoAxis { None = -1, X = 0, Y = 1, Z = 2, Center = 3 };
 
@@ -317,7 +318,7 @@ struct GizmoDrag {
     bool      isSound = false;
 };
 
-enum class ClipboardKind { None, Object, Light, Sound };
+enum class ClipboardKind { None, Object, Light, Sound, Text };
 
 struct Editor {
     Scene      scene;
@@ -332,6 +333,7 @@ struct Editor {
     int         selectedObj   = -1;
     int         selectedLight = -1;
     int         selectedSound = -1;
+    int         selectedText  = -1;
     std::string selectedMaterialId;
 
     std::string scriptText;
@@ -344,6 +346,7 @@ struct Editor {
     SceneObject clipboardObject;
     Light clipboardLight;
     SoundObject clipboardSound;
+    TextObject clipboardText;
     int clipboardPasteCount = 0;
 
     void regenerate() { scriptText = scene.generateScript(); scriptRegen = true; }
@@ -387,7 +390,7 @@ struct Editor {
         renderer.reloadAssets(scene.models, scene.textures);
         selectedObj = -1;
         selectedLight = -1;
-        selectedSound = -1;
+        selectedSound = -1; selectedText = -1;
         selectedMaterialId.clear();
         gizmoDrag.active = false;
         hoverAxis = -1;
@@ -425,27 +428,35 @@ struct Editor {
             spawnPos.y += 0.5f;
             selectedObj = scene.addObject(ObjType::Cube, spawnPos, {1,1,1}, {0.8f,0.6f,0.4f});
             selectedLight = -1;
-            selectedSound = -1;
+            selectedSound = -1; selectedText = -1;
         } else if (mode == PlaceMode::Sphere) {
             spawnPos.y += 0.5f;
             selectedObj = scene.addObject(ObjType::Sphere, spawnPos, {1,1,1}, {0.4f,0.65f,0.9f});
             selectedLight = -1;
-            selectedSound = -1;
+            selectedSound = -1; selectedText = -1;
         } else if (mode == PlaceMode::Collider) {
             selectedObj = scene.addObject(ObjType::Cube, spawnPos, {1,1,1}, {0.2f,0.8f,1.0f});
             scene.objects[selectedObj].collisionOnly = true;
             scene.objects[selectedObj].physicsEnabled = true;
             selectedLight = -1;
-            selectedSound = -1;
+            selectedSound = -1; selectedText = -1;
         } else if (mode == PlaceMode::PointLight) {
             spawnPos.y += 2.5f;
             selectedLight = scene.addPointLight(spawnPos, {1,0.95f,0.85f}, 10.0f);
             selectedObj = -1;
-            selectedSound = -1;
+            selectedSound = -1; selectedText = -1;
         } else if (mode == PlaceMode::SpotLight) {
             spawnPos.y += 3.5f;
             selectedLight = scene.addSpotLight(spawnPos, {0,-1,0}, {1,0.9f,0.7f}, 15.0f, 40.0f, 18.0f);
             selectedObj = -1;
+            selectedSound = -1; selectedText = -1;
+        } else if (mode == PlaceMode::Text) {
+            spawnPos.y += 1.5f;
+            const int added = scene.addText(spawnPos);
+            if (added < 0) return;
+            selectedText = added;
+            selectedObj = -1;
+            selectedLight = -1;
             selectedSound = -1;
         } else if (mode == PlaceMode::Sound) {
             const std::string path = OpenFileDialog(
@@ -454,6 +465,7 @@ struct Editor {
                 selectedSound = scene.addSound(spawnPos, path);
                 selectedObj = -1;
                 selectedLight = -1;
+                selectedText = -1;
                 if (audio.ready()) audio.load(scene.sounds[selectedSound].name, path);
             }
         }
@@ -622,6 +634,88 @@ static bool projectToScreen(const Vec3& p, const Mat4& view, const Mat4& proj,
     out.x = (clip.x * inv * 0.5f + 0.5f) * (float)w;
     out.y = (1.0f - (clip.y * inv * 0.5f + 0.5f)) * (float)h;
     return true;
+}
+
+static ImFont* worldTextFont() { return gFontWorld ? gFontWorld : ImGui::GetFont(); }
+
+// Axes and size of a text in world units. Matches the runtime: centred, one line.
+static void worldTextFrame(const TextObject& t, const Camera& camera,
+                           Vec3& right, Vec3& up, float& unit, float& width) {
+    right = t.billboard ? camera.right() : rotateEulerDeg(Vec3(1, 0, 0), t.rot);
+    up    = t.billboard ? camera.up()    : rotateEulerDeg(Vec3(0, 1, 0), t.rot);
+    ImFont* font = worldTextFont();
+    unit = t.size / font->FontSize;
+    width = 0.0f;
+    for (unsigned char c : t.text) width += font->GetCharAdvance(c < 127 ? c : '?');
+}
+
+static bool pickWorldText(const Ray& ray, const TextObject& t, const Camera& camera, float& dist) {
+    if (!t.visible) return false;
+    Vec3 right, up; float unit, width;
+    worldTextFrame(t, camera, right, up, unit, width);
+    const Vec3 n = cross(right, up);
+    const float denom = dot(ray.dir, n);
+    if (std::fabs(denom) < 1e-4f) return false;
+    dist = dot(t.pos - ray.origin, n) / denom;
+    if (dist <= 0.0f) return false;
+    const Vec3 d = ray.origin + ray.dir * dist - t.pos;
+    return std::fabs(dot(d, right)) <= width * unit * 0.5f && std::fabs(dot(d, up)) <= t.size * 0.5f;
+}
+
+// Overlay preview: each glyph is a textured quad projected into the viewport.
+static void drawWorldTexts(const Scene& scene, const Camera& camera, int selected,
+                           const Mat4& view, const Mat4& proj, ImVec2 origin, ImVec2 vpSize) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = worldTextFont();
+    dl->PushClipRect(origin, ImVec2(origin.x + vpSize.x, origin.y + vpSize.y), true);
+    std::vector<int> order;
+    for (int i = 0; i < (int)scene.texts.size(); ++i) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        return length(scene.texts[a].pos - camera.pos) > length(scene.texts[b].pos - camera.pos);
+    });
+    for (int index : order) {
+        const TextObject& t = scene.texts[index];
+        if (!t.visible) continue;
+        Vec3 right, up; float unit, width;
+        worldTextFrame(t, camera, right, up, unit, width);
+        if (!t.billboard && dot(camera.pos - t.pos, cross(right, up)) < 0.0f) right = right * -1.0f;
+
+        auto project = [&](float x, float y, ImVec2& out) {
+            const Vec3 p = t.pos + right * ((x - width * 0.5f) * unit)
+                                 + up * ((font->FontSize * 0.5f - y) * unit);
+            if (!projectToScreen(p, view, proj, (int)vpSize.x, (int)vpSize.y, out)) return false;
+            out.x += origin.x; out.y += origin.y;
+            return true;
+        };
+        // Same emission curve as composite.comp.
+        const Vec3 glow = t.color * t.emission;
+        const float hot = 0.2f * (std::max(glow.x - 1.0f, 0.0f) + std::max(glow.y - 1.0f, 0.0f) +
+                                  std::max(glow.z - 1.0f, 0.0f));
+        const ImU32 col = ImGui::ColorConvertFloat4ToU32(ImVec4(
+            std::clamp(glow.x + hot, 0.0f, 1.0f), std::clamp(glow.y + hot, 0.0f, 1.0f),
+            std::clamp(glow.z + hot, 0.0f, 1.0f), t.alpha));
+
+        float pen = 0.0f;
+        for (unsigned char c : t.text) {
+            const ImFontGlyph* g = font->FindGlyph((ImWchar)(c < 127 ? c : '?'));
+            if (!g) continue;
+            ImVec2 a, b, cc, d;
+            if (g->Visible &&
+                project(pen + g->X0, g->Y0, a) && project(pen + g->X1, g->Y0, b) &&
+                project(pen + g->X1, g->Y1, cc) && project(pen + g->X0, g->Y1, d))
+                dl->AddImageQuad(ImGui::GetIO().Fonts->TexID, a, b, cc, d,
+                                 ImVec2(g->U0, g->V0), ImVec2(g->U1, g->V0),
+                                 ImVec2(g->U1, g->V1), ImVec2(g->U0, g->V1), col);
+            pen += g->AdvanceX;
+        }
+        if (index == selected) {
+            ImVec2 a, b, cc, d;
+            if (project(0, 0, a) && project(width, 0, b) &&
+                project(width, font->FontSize, cc) && project(0, font->FontSize, d))
+                dl->AddQuad(a, b, cc, d, IM_COL32(255, 190, 60, 255), 1.5f);
+        }
+    }
+    dl->PopClipRect();
 }
 
 static float distanceToSegment2D(const ImVec2& p, const ImVec2& a, const ImVec2& b) {
@@ -2012,12 +2106,63 @@ static void DrawInspectorSound(Editor& ed) {
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.50f, 0.19f, 0.21f, 1.0f));
     if (ImGui::Button("Delete Sound", ImVec2(-1, 26))) {
         ed.scene.removeSound(ed.selectedSound);
-        ed.selectedSound = -1;
+        ed.selectedSound = -1; ed.selectedText = -1;
         ed.gizmoDrag.active = false;
         ed.hoverAxis = -1;
         ed.regenerate();
     }
     ImGui::PopStyleColor(3);
+}
+
+static void DrawInspectorText(Editor& ed) {
+    auto& t = ed.scene.texts[ed.selectedText];
+    static bool openTransform = true;
+    static bool openText = true;
+    bool changed = false;
+
+    ImGui::TextColored(kTextMuted, "Name:");
+    ImGui::SameLine(64.0f);
+    char nameBuf[160];
+    std::snprintf(nameBuf, sizeof(nameBuf), "%s", t.name.c_str());
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputText("##textName", nameBuf, sizeof(nameBuf), ImGuiInputTextFlags_CharsNoBlank)) {
+        t.name = nameBuf;
+        changed = true;
+    }
+    ImGui::TextColored(kTextMuted, "Type: text render");
+    ImGui::Dummy(ImVec2(0, 3));
+
+    if (ComponentHeader("Transform", &openTransform, 0)) {
+        changed |= DrawVector3Row("Position", &t.pos.x, 0.02f, "%.3f");
+        if (!t.billboard) changed |= DrawVector3Row("Rotation", &t.rot.x, 0.5f, "%.1f");
+        ImGui::Dummy(ImVec2(0, 4));
+    }
+    ImGui::Dummy(ImVec2(0, 3));
+
+    if (ComponentHeader("Text", &openText, 2)) {
+        ImGui::PushItemWidth(-92.0f);
+        char textBuf[MAX_TEXT_CHARS + 1];
+        std::snprintf(textBuf, sizeof(textBuf), "%s", t.text.c_str());
+        if (ImGui::InputText("Text", textBuf, sizeof(textBuf))) { t.text = textBuf; changed = true; }
+        changed |= ImGui::DragFloat("Size", &t.size, 0.01f, 0.01f, 100.0f, "%.3f");
+        changed |= ImGui::ColorEdit3("Color", &t.color.x);
+        changed |= ImGui::DragFloat("Emission", &t.emission, 0.05f, 0.0f, 20.0f, "%.2f");
+        changed |= ImGui::SliderFloat("Alpha", &t.alpha, 0.0f, 1.0f, "%.2f");
+        changed |= ImGui::Checkbox("Billboard", &t.billboard);
+        changed |= ImGui::Checkbox("On Top", &t.onTop);
+        ImGui::PopItemWidth();
+        ImGui::TextColored(kTextMuted, "Runtime supports ASCII only.");
+    }
+    if (changed) ed.regenerate();
+
+    ImGui::Dummy(ImVec2(0, 8));
+    if (ImGui::Button("Delete Text", ImVec2(-1, 26))) {
+        ed.scene.removeText(ed.selectedText);
+        ed.selectedText = -1;
+        ed.gizmoDrag.active = false;
+        ed.hoverAxis = -1;
+        ed.regenerate();
+    }
 }
 
 static void DrawInspectorEmpty(Editor& ed) {
@@ -2144,6 +2289,8 @@ static void DrawInspectorBody(Editor& ed) {
         DrawInspectorLight(ed);
     else if (ed.selectedSound >= 0 && ed.selectedSound < (int)ed.scene.sounds.size())
         DrawInspectorSound(ed);
+    else if (ed.selectedText >= 0 && ed.selectedText < (int)ed.scene.texts.size())
+        DrawInspectorText(ed);
     else
         DrawInspectorEmpty(ed);
 }
@@ -2162,6 +2309,7 @@ static void DrawHierarchyBody(Editor& ed) {
         if (ImGui::MenuItem("Cube"))        ed.spawnAtCenter(PlaceMode::Cube);
         if (ImGui::MenuItem("Sphere"))      ed.spawnAtCenter(PlaceMode::Sphere);
         if (ImGui::MenuItem("Collider"))    ed.spawnAtCenter(PlaceMode::Collider);
+        if (ImGui::MenuItem("Text"))        ed.spawnAtCenter(PlaceMode::Text);
         ImGui::Separator();
         if (ImGui::MenuItem("Point Light")) ed.spawnAtCenter(PlaceMode::PointLight);
         if (ImGui::MenuItem("Spot Light"))  ed.spawnAtCenter(PlaceMode::SpotLight);
@@ -2175,6 +2323,7 @@ static void DrawHierarchyBody(Editor& ed) {
     int deleteObj = -1;
     int deleteLight = -1;
     int deleteSound = -1;
+    int deleteText = -1;
     const float rowH = 24.0f;
 
     auto drawRow = [&](int id, const char* name, const std::string& kind,
@@ -2213,6 +2362,8 @@ static void DrawHierarchyBody(Editor& ed) {
                 DrawSpeakerIcon(dl, ImVec2(p.x + 10.0f + iconSize * 0.5f, p.y + rowH * 0.5f),
                                 iconSize, iconCol);
             }
+        } else if (kind == "text") {
+            dl->AddText(ImVec2(p.x + 13.0f, p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), iconCol, "T");
         } else if (kind == "sphere") {
             DrawComponentGlyph(dl, ImVec2(p.x + 10.0f + iconSize * 0.5f, p.y + rowH * 0.5f),
                                1, iconCol);
@@ -2246,15 +2397,18 @@ static void DrawHierarchyBody(Editor& ed) {
                                        : IM_COL32(140, 140, 146, 255));
         }
 
-        if (clicked) {
+        if (clicked && kind == "text") {
+            if (trashHovered) deleteText = index;
+            else { ed.selectedText = index; ed.selectedObj = -1; ed.selectedLight = -1; ed.selectedSound = -1; }
+        } else if (clicked) {
             if (trashHovered) {
                 if (isLight) deleteLight = index;
                 else if (isSound) deleteSound = index;
                 else         deleteObj = index;
             } else {
-                if (isLight) { ed.selectedLight = index; ed.selectedObj = -1; ed.selectedSound = -1; }
-                else if (isSound) { ed.selectedSound = index; ed.selectedObj = -1; ed.selectedLight = -1; }
-                else         { ed.selectedObj = index; ed.selectedLight = -1; ed.selectedSound = -1; }
+                if (isLight) { ed.selectedText = -1; ed.selectedLight = index; ed.selectedObj = -1; ed.selectedSound = -1; ed.selectedText = -1; }
+                else if (isSound) { ed.selectedText = -1; ed.selectedSound = index; ed.selectedObj = -1; ed.selectedLight = -1; }
+                else         { ed.selectedText = -1; ed.selectedObj = index; ed.selectedLight = -1; ed.selectedSound = -1; ed.selectedText = -1; }
             }
         }
         ImGui::PopID();
@@ -2275,9 +2429,20 @@ static void DrawHierarchyBody(Editor& ed) {
         drawRow(20000 + i, s.name.c_str(), "sound", ed.selectedSound == i, false, true, i);
     }
 
-    if (ed.scene.objects.empty() && ed.scene.lights.empty() && ed.scene.sounds.empty())
+    for (int i = 0; i < (int)ed.scene.texts.size(); ++i)
+        drawRow(30000 + i, ed.scene.texts[i].name.c_str(), "text", ed.selectedText == i, false, false, i);
+
+    if (ed.scene.objects.empty() && ed.scene.lights.empty() && ed.scene.sounds.empty() && ed.scene.texts.empty())
         ImGui::TextColored(kTextMuted, "  Scene is empty. Use Add.");
 
+    if (deleteText >= 0) {
+        ed.scene.removeText(deleteText);
+        if (ed.selectedText == deleteText) ed.selectedText = -1;
+        else if (ed.selectedText > deleteText) ed.selectedText--;
+        ed.gizmoDrag.active = false;
+        ed.hoverAxis = -1;
+        ed.regenerate();
+    }
     if (deleteObj >= 0) {
         ed.scene.removeObject(deleteObj);
         if (ed.selectedObj == deleteObj) ed.selectedObj = -1;
@@ -2617,7 +2782,7 @@ static bool LoadProjectDirectory(Editor& ed, const std::filesystem::path& root,
     ed.renderer.reloadAssets(ed.scene.models, ed.scene.textures);
     ed.selectedObj = -1;
     ed.selectedLight = -1;
-    ed.selectedSound = -1;
+    ed.selectedSound = -1; ed.selectedText = -1;
     ed.scriptText = script;
     ed.scriptRegen = true;
     ed.resetHistory();
@@ -2641,6 +2806,9 @@ static bool CopySelection(Editor& ed) {
     } else if (ed.selectedSound >= 0 && ed.selectedSound < static_cast<int>(ed.scene.sounds.size())) {
         ed.clipboardSound = ed.scene.sounds[ed.selectedSound];
         ed.clipboardKind = ClipboardKind::Sound;
+    } else if (ed.selectedText >= 0 && ed.selectedText < static_cast<int>(ed.scene.texts.size())) {
+        ed.clipboardText = ed.scene.texts[ed.selectedText];
+        ed.clipboardKind = ClipboardKind::Text;
     } else {
         return false;
     }
@@ -2650,6 +2818,7 @@ static bool CopySelection(Editor& ed) {
 
 static bool PasteSelection(Editor& ed) {
     const float offset = static_cast<float>(++ed.clipboardPasteCount);
+    if (ed.clipboardKind != ClipboardKind::None) ed.selectedText = -1;
     if (ed.clipboardKind == ClipboardKind::Object) {
         SceneObject object = ed.clipboardObject;
         object.name = ed.scene.makeUniqueName(UniqueNamePrefix(object.name));
@@ -2657,7 +2826,7 @@ static bool PasteSelection(Editor& ed) {
         ed.scene.objects.push_back(object);
         ed.selectedObj = static_cast<int>(ed.scene.objects.size()) - 1;
         ed.selectedLight = -1;
-        ed.selectedSound = -1;
+        ed.selectedSound = -1; ed.selectedText = -1;
     } else if (ed.clipboardKind == ClipboardKind::Light) {
         Light light = ed.clipboardLight;
         light.name = ed.scene.makeUniqueName(UniqueNamePrefix(light.name));
@@ -2665,7 +2834,7 @@ static bool PasteSelection(Editor& ed) {
         ed.scene.lights.push_back(light);
         ed.selectedLight = static_cast<int>(ed.scene.lights.size()) - 1;
         ed.selectedObj = -1;
-        ed.selectedSound = -1;
+        ed.selectedSound = -1; ed.selectedText = -1;
     } else if (ed.clipboardKind == ClipboardKind::Sound) {
         SoundObject sound = ed.clipboardSound;
         sound.name = ed.scene.makeUniqueName(UniqueNamePrefix(sound.name));
@@ -2676,6 +2845,16 @@ static bool PasteSelection(Editor& ed) {
         ed.selectedLight = -1;
         if (ed.audio.ready() && !sound.path.empty())
             ed.audio.load(sound.name, sound.path);
+    } else if (ed.clipboardKind == ClipboardKind::Text &&
+               static_cast<int>(ed.scene.texts.size()) < MAX_SCENE_TEXTS) {
+        TextObject text = ed.clipboardText;
+        text.name = ed.scene.makeUniqueName(UniqueNamePrefix(text.name));
+        text.pos.x += offset;
+        ed.scene.texts.push_back(text);
+        ed.selectedText = static_cast<int>(ed.scene.texts.size()) - 1;
+        ed.selectedObj = -1;
+        ed.selectedLight = -1;
+        ed.selectedSound = -1;
     } else {
         --ed.clipboardPasteCount;
         return false;
@@ -2691,12 +2870,14 @@ static bool DeleteSelection(Editor& ed) {
         ed.scene.removeLight(ed.selectedLight);
     } else if (ed.selectedSound >= 0 && ed.selectedSound < static_cast<int>(ed.scene.sounds.size())) {
         ed.scene.removeSound(ed.selectedSound);
+    } else if (ed.selectedText >= 0 && ed.selectedText < static_cast<int>(ed.scene.texts.size())) {
+        ed.scene.removeText(ed.selectedText);
     } else {
         return false;
     }
     ed.selectedObj = -1;
     ed.selectedLight = -1;
-    ed.selectedSound = -1;
+    ed.selectedSound = -1; ed.selectedText = -1;
     ed.gizmoDrag.active = false;
     ed.hoverAxis = -1;
     ed.regenerate();
@@ -2744,6 +2925,7 @@ int main() {
     if (!gFontBody) gFontBody = io.Fonts->AddFontDefault();
     gFontSemibold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\seguisb.ttf", 15.0f);
     if (!gFontSemibold) gFontSemibold = gFontBody;
+    gFontWorld = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 48.0f);
     gFontMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 14.0f);
     if (!gFontMono) gFontMono = gFontBody;
     io.FontDefault = gFontBody;
@@ -2893,6 +3075,9 @@ int main() {
             hasTarget = true;
         } else if (ed.selectedSound >= 0 && ed.selectedSound < (int)ed.scene.sounds.size()) {
             target = ed.scene.sounds[ed.selectedSound].pos;
+            hasTarget = true;
+        } else if (ed.selectedText >= 0 && ed.selectedText < (int)ed.scene.texts.size()) {
+            target = ed.scene.texts[ed.selectedText].pos;
             hasTarget = true;
         }
         if (!hasTarget) return;
@@ -3270,6 +3455,10 @@ int main() {
                         gizmoOrigin = ed.scene.lights[ed.selectedLight].pos;
                         hasGizmo = true;
                         gizmoIsLight = true;
+                    } else if (ed.selectedText >= 0 && ed.selectedText < (int)ed.scene.texts.size()) {
+                        gizmoOrigin = ed.scene.texts[ed.selectedText].pos;
+                        hasGizmo = true;
+                        gizmoIsLight = true;   // move only
                     }
                     if (hasGizmo) {
                         const Vec3 gizmoRot = (!gizmoIsLight && ed.gizmoMode == GizmoMode::Scale)
@@ -3304,6 +3493,7 @@ int main() {
                     out = sp;
                     return true;
                 };
+                drawWorldTexts(ed.scene, ed.camera, ed.selectedText, view, proj, imgOrigin, vpSize);
                 if (gIcons.light) {
                     ImDrawList* dl = ImGui::GetWindowDrawList();
                     const float iconHalf = kLightGizmoIconHalf;
@@ -3381,6 +3571,10 @@ int main() {
                     gizmoOrigin = ed.scene.lights[ed.selectedLight].pos;
                     hasGizmo = true;
                     gizmoIsLight = true;
+                } else if (ed.selectedText >= 0 && ed.selectedText < (int)ed.scene.texts.size()) {
+                    gizmoOrigin = ed.scene.texts[ed.selectedText].pos;
+                    hasGizmo = true;
+                    gizmoIsLight = true;   // move only
                 }
                 const GizmoMode effectiveMode = gizmoIsLight ? GizmoMode::Move : ed.gizmoMode;
                 const Vec3 effectiveRotation =
@@ -3464,7 +3658,7 @@ int main() {
                         if (iconLight >= 0) {
                             ed.selectedLight = iconLight;
                             ed.selectedObj = -1;
-                            ed.selectedSound = -1;
+                            ed.selectedSound = -1; ed.selectedText = -1;
                         } else {
                             Ray r = screenRay(lmX, lmY, vpW, vpH, view, proj);
                             int hitObj = -1, hitLight = -1;
@@ -3484,8 +3678,17 @@ int main() {
                                     bestT = t; hitObj = -1; hitLight = i;
                                 }
                             }
+                            int hitText = -1;
+                            for (int i = 0; i < (int)ed.scene.texts.size(); ++i) {
+                                float t;
+                                if (pickWorldText(r, ed.scene.texts[i], ed.camera, t) && t < bestT) {
+                                    bestT = t; hitText = i; hitObj = -1; hitLight = -1;
+                                }
+                            }
                             ed.selectedObj = hitObj;
                             ed.selectedLight = hitLight;
+                            ed.selectedText = hitText;
+                            ed.selectedSound = -1;
                         }
                     }
                 }
@@ -3559,6 +3762,9 @@ int main() {
                             if (d.isLight) {
                                 if (ed.selectedLight >= 0 && ed.selectedLight < (int)ed.scene.lights.size()) {
                                     ed.scene.lights[ed.selectedLight].pos = newPos;
+                                    applied = true;
+                                } else if (ed.selectedText >= 0 && ed.selectedText < (int)ed.scene.texts.size()) {
+                                    ed.scene.texts[ed.selectedText].pos = newPos;
                                     applied = true;
                                 }
                             } else if (ed.selectedObj >= 0 && ed.selectedObj < (int)ed.scene.objects.size()) {

@@ -97,6 +97,22 @@ struct SoundObject {
     bool  spatial = false;
 };
 
+struct TextObject {
+    std::string name;
+    std::string text = "Text";
+    Vec3  pos{0, 1.5f, 0};
+    Vec3  rot{0, 0, 0};
+    Vec3  color{1, 1, 1};
+    float size = 0.5f;
+    float emission = 1.0f;
+    float alpha = 1.0f;
+    bool  billboard = false;
+    bool  onTop = false;
+    bool  visible = true;   // runtime only, changed by scripts
+};
+constexpr int MAX_SCENE_TEXTS = 64;
+constexpr int MAX_TEXT_CHARS = 64;
+
 struct ScriptEvent {
     std::string type;
     std::string key;
@@ -108,6 +124,7 @@ struct Scene {
     std::vector<SceneObject> objects;
     std::vector<Light>       lights;
     std::vector<SoundObject> sounds;
+    std::vector<TextObject>  texts;
     std::vector<ScriptEvent> scriptEvents;
     std::vector<std::string> scriptGlobals;
     std::vector<std::string> uiCommands;
@@ -135,6 +152,8 @@ struct Scene {
     void removeObject(int idx);
     void removeLight(int idx);
     void removeSound(int idx);
+    int  addText(Vec3 pos);
+    void removeText(int idx);
 
     std::string generateScript() const;
     void        loadScript(const std::string& text);
