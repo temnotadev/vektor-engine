@@ -167,12 +167,12 @@ void main() {
                 : false;
             if (!sharesVisibility) {
                 LightEval selectedLight = evalLight(solarReservoir.light, solarReservoir.u, p, n);
-                isOccluded = occluded(p + n * RAY_EPS, selectedLight.wi,
+                isOccluded = occludedDI(p + n * RAY_EPS, selectedLight.wi,
                                       selectedLight.dist - 2.0 * RAY_EPS);
             }
 #else
             LightEval selectedLight = evalLight(solarReservoir.light, solarReservoir.u, p, n);
-            bool isOccluded = occluded(p + n * RAY_EPS, selectedLight.wi,
+            bool isOccluded = occludedDI(p + n * RAY_EPS, selectedLight.wi,
                                        selectedLight.dist - 2.0 * RAY_EPS);
 #endif
             if (isOccluded) {
@@ -256,11 +256,11 @@ void main() {
         bool isOccluded = sharesVisibility ? diffuseReservoir.W <= 0.0 : false;
         if (!sharesVisibility) {
             LightEval e = evalLight(r.light, r.u, p, n);
-            isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
+            isOccluded = occludedDI(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
         }
 #else
         LightEval e = evalLight(r.light, r.u, p, n);
-        bool isOccluded = occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
+        bool isOccluded = occludedDI(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS);
 #endif
         if (isOccluded) {
             if (c.light != NO_LIGHT && c.W > 0.0) r = c;

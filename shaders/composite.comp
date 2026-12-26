@@ -199,6 +199,42 @@ vec4 ssrUpsample(ivec2 ip) {
     return acc / max(wsum, 1e-6);
 }
 
+layout(set = 0, binding = 56, rgba16f) uniform image2D fogCur;
+
+// Smooth (cubic B-spline) lookup into the 1/16 resolution area brightness map.
+vec3 fogBrightness(ivec2 ip) {
+    ivec2 mapSize = (ivec2(U.misc0.xy) + 15) / 16;
+    vec2 pos = (vec2(ip) + 0.5) / 16.0 - 0.5;
+    ivec2 base = ivec2(floor(pos));
+    vec2 f = pos - vec2(base);
+    vec2 w[4] = vec2[4]((1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0,
+                        (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0,
+                        (-3.0 * f * f * f + 3.0 * f * f + 3.0 * f + 1.0) / 6.0,
+                        f * f * f / 6.0);
+    vec3 acc = vec3(0.0);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x)
+            acc += imageLoad(fogCur, clamp(base + ivec2(x - 1, y - 1), ivec2(0), mapSize - 1)).rgb
+                   * w[x].x * w[y].y;
+    return acc;
+}
+
+// Exact height-fog transmittance along the view ray (no raymarching).
+float fogTransmittance(vec3 dir, float dist) {
+    float k = U.fogParams.z;
+    float h0 = U.camPos.y - U.fogParams.w;
+    float h1 = h0 + dir.y * dist;
+    float depth;
+    if (abs(h1 - h0) < 1e-3 || k < 1e-5) {
+        depth = exp(-k * max(h0, 0.0)) * dist;
+    } else {
+        float F0 = h0 > 0.0 ? (1.0 - exp(-k * h0)) / k : h0;
+        float F1 = h1 > 0.0 ? (1.0 - exp(-k * h1)) / k : h1;
+        depth = dist * (F1 - F0) / (h1 - h0);
+    }
+    return exp(-U.fogParams.x * max(depth, 0.0));
+}
+
 vec3 blurSpecular(ivec2 centerPx) {
     vec4 centerND = imageLoad(gND, centerPx);
     vec4 centerMaterial = imageLoad(gMaterial, centerPx);
@@ -286,6 +322,14 @@ void main() {
         color = skyRadiance(primaryDir(px));
     }
     imageStore(litCur, ip, vec4(lit, 1.0));                    
+
+    if (U.fogParams3.x > 0.5) {
+        float dist = nd.w > 0.0 ? min(nd.w, U.fogParams2.x) : U.fogParams2.x;
+        float T = fogTransmittance(primaryDir(px), dist);
+        vec3 ambient = 0.5 * (U.skyZenith.xyz + U.skyHorizon.xyz) * U.fogParams2.w;
+        vec3 fogLight = fogBrightness(ip) * U.fogColor.w + ambient;
+        color = color * T + U.fogColor.rgb * fogLight * (1.0 - T);
+    }
 
     color = aces(color * U.params.x);
     color = pow(color, vec3(1.0 / 2.2));

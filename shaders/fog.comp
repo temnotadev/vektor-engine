@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Area brightness map for fog: one texel per 16x16 screen pixels, gathered from
+// a wide window of the already lit (denoised) previous frame. No lights, no
+// rays, no random numbers. Stored in the top-left corner of the fog image.
+layout(set = 0, binding = 56, rgba16f) uniform image2D fogCur;
+layout(set = 0, binding = 57, rgba16f) uniform image2D fogPrev;
+
+const int TILE    = 16;
+const int TAPS    = 20;    // per axis
+const int SPACING = 8;     // pixels between taps (window = 160 px)
+
+void main() {
+    ivec2 tp = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 full = ivec2(U.misc0.xy);
+    ivec2 mapSize = (full + TILE - 1) / TILE;
+    if (any(greaterThanEqual(tp, mapSize))) return;
+
+    ivec2 start = tp * TILE + TILE / 2 - (TAPS - 1) * SPACING / 2;
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int y = 0; y < TAPS; ++y) {
+        for (int x = 0; x < TAPS; ++x) {
+            ivec2 q = clamp(start + ivec2(x, y) * SPACING, ivec2(0), full - 1);
+            vec2 d = (vec2(x, y) - 0.5 * float(TAPS - 1)) / (0.5 * float(TAPS));
+            float w = exp(-3.0 * dot(d, d));
+            vec3 c;
+            if (imageLoad(gND, q).w <= 0.0) c = skyRadiance(primaryDir(uvec2(q)));
+            else {
+                vec4 alb = imageLoad(gAlbedo, q);
+                c = alb.a > 0.5 ? alb.rgb : imageLoad(litPrev, q).rgb;   // emissive : lit surface
+            }
+            if (any(isnan(c)) || any(isinf(c))) continue;
+            float l = luminance(c);
+            if (l > 8.0) c *= 8.0 / l;       // stops tiny hot spots from popping
+            sum += c * w;
+            wsum += w;
+        }
+    }
+    vec3 result = sum / max(wsum, 1e-6);
+    if (U.fogParams3.y > 0.5)
+        result = mix(result, imageLoad(fogPrev, tp).rgb, U.fogParams2.z);
+    imageStore(fogCur, tp, vec4(result, 1.0));
+}

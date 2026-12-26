@@ -108,7 +108,7 @@ Res temporalSpecReservoir(ivec2 ip, vec3 p, vec3 n, vec3 viewDir,
         : 0.0;
     if (result.light != NO_LIGHT && result.W > 0.0) {
         LightEval selected = evalLight(result.light, result.u, p, n);
-        if (occluded(p + n * RAY_EPS, selected.wi, selected.dist - 2.0 * RAY_EPS)) {
+        if (occludedDI(p + n * RAY_EPS, selected.wi, selected.dist - 2.0 * RAY_EPS)) {
             result.W = 0.0;
         }
     }
@@ -248,7 +248,7 @@ void main() {
 
     if (r.light != NO_LIGHT && r.W > 0.0) {
         LightEval e = evalLight(r.light, r.u, p, n);
-        if (occluded(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS)) r.W = 0.0;
+        if (occludedDI(p + n * RAY_EPS, e.wi, e.dist - 2.0 * RAY_EPS)) r.W = 0.0;
     }
     
     if (badf(r.W) || badf(r.M) || badf(wsum)) r = emptyRes();

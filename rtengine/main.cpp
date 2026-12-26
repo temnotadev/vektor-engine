@@ -477,6 +477,16 @@ static VkPipeline makeComputePipeline(VkPipelineLayout layout, const std::vector
 }
 
 
+static VkPipeline makeComputePipelineFromModule(VkPipelineLayout layout, VkShaderModule m) {
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+    ci.layout = layout;
+    VkPipeline p = VK_NULL_HANDLE;
+    VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
+    vkDestroyShaderModule(g_dev, m, nullptr);
+    return p;
+}
+
 struct FrameUBO {
     float camPos[4], camFwd[4], camRight[4], camUp[4];
     float prevPos[4], prevFwd[4], prevRight[4], prevUp[4];
@@ -496,6 +506,10 @@ struct FrameUBO {
     float jitter[4];
     float ssrParams[4];   
     float motionBlurParams[4];
+    float fogColor[4];
+    float fogParams[4];
+    float fogParams2[4];
+    float fogParams3[4];
 };
 
 struct Camera { V3 pos{0, 2.5f, 8.5f}; float yaw = 0, pitch = 0; };   
@@ -1092,6 +1106,7 @@ int activeDlssMode = 0;
     Image ssrRaw  = createImage(diW, diH, F16);   
     Image ssrTmp  = createImage(diW, diH, F16);   
     Image ssrHist[2] = {createImage(diW, diH, F16), createImage(diW, diH, F16)};   
+    Image fogHist[2] = {createImage(diW, diH, F16), createImage(diW, diH, F16)};
     Image finalImg = createImage(renderW, renderH, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     Image motionBlurImg = createImage(renderW, renderH, R8, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     Image dlssOutput{};
@@ -1104,7 +1119,7 @@ int activeDlssMode = 0;
                                       nrdRawDI.img, nrdRawGI.img, nrdDIInput.img, nrdGIInput.img, nrdMotion.img,
                                       nrdNormalRoughness.img, nrdViewZ.img, nrdDIOutput.img, nrdGIOutput.img, nrdSpecOutput.img,
                                       nrdDIHalfInput.img, nrdDIHalfSpecInput.img, nrdDIHalfMotion.img, nrdDIHalfNormalRoughness.img,
-                                      nrdDIHalfViewZ.img, nrdDIHalfOutput.img, nrdDIHalfSpecOutput.img, ssrHalf.img, ssrRaw.img, ssrTmp.img, ssrHist[0].img, ssrHist[1].img, finalImg.img, motionBlurImg.img};
+                                      nrdDIHalfViewZ.img, nrdDIHalfOutput.img, nrdDIHalfSpecOutput.img, ssrHalf.img, ssrRaw.img, ssrTmp.img, ssrHist[0].img, ssrHist[1].img, fogHist[0].img, fogHist[1].img, finalImg.img, motionBlurImg.img};
 #ifdef RTENGINE_HAS_DLSS
     if (dlssActive) allImages.push_back(dlssOutput.img);
 #endif
@@ -1129,7 +1144,7 @@ int activeDlssMode = 0;
     }
 
     
-    const uint32_t NB = 56;
+    const uint32_t NB = 58;
     auto isStorageBuf = [](uint32_t i) { return i == 2 || i == 3 || i == 14 || i == 15 || (i >= 19 && i <= 22) || i == 25 || i == 54; };
     std::array<VkDescriptorSetLayoutBinding, NB> lb{};
     for (uint32_t i = 0; i < NB; ++i) {
@@ -1204,6 +1219,9 @@ int activeDlssMode = 0;
         VkDescriptorImageInfo ssrHistPrevInfo{VK_NULL_HANDLE, ssrHist[prev].view, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo motionBlurInfo{VK_NULL_HANDLE, motionBlurImg.view, VK_IMAGE_LAYOUT_GENERAL};
 
+        VkDescriptorImageInfo fogCurInfo{VK_NULL_HANDLE, fogHist[cur].view, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorImageInfo fogPrevInfo{VK_NULL_HANDLE, fogHist[prev].view, VK_IMAGE_LAYOUT_GENERAL};
+
         for (int variant = 0; variant < 2; ++variant) {
             if (variant == 1) {
                 imgInfo[7].imageView = nrdGIOutput.view;
@@ -1227,6 +1245,8 @@ int activeDlssMode = 0;
                 else if (i == 48) w[i].pImageInfo = &ssrHistCurInfo;
                 else if (i == 49) w[i].pImageInfo = &ssrHistPrevInfo;
                 else if (i == 55) w[i].pImageInfo = &motionBlurInfo;
+                else if (i == 56) w[i].pImageInfo = &fogCurInfo;
+                else if (i == 57) w[i].pImageInfo = &fogPrevInfo;
                 else if (i >= 37) w[i].pImageInfo = &nrdDIHalfImgInfo[i - 37];
                 else if (i >= 26) w[i].pImageInfo = &nrdImgInfo[i - 26];
                 else w[i].pImageInfo = &imgInfo[i <= 13 ? i - 4 : (i <= 17 ? i - 6 : i - 11)];
@@ -1313,6 +1333,9 @@ int activeDlssMode = 0;
     VK(vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &motionBlurPipelineInfo, nullptr, &motionBlurPipe));
     vkDestroyShaderModule(g_dev, motionBlurModule, nullptr);
 
+    VkShaderModule fogModule = loadShader(shaderDir / "fog.comp.spv");
+    VkPipeline fogPipe = makeComputePipelineFromModule(playout, fogModule);
+
     constexpr nrd::Identifier nrdDIId = 1, nrdGIId = 2;
     const nrd::DenoiserDesc nrdDIDenoiser{nrdDIId, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR}; // RELAX Denoiser
     const nrd::DenoiserDesc nrdGIDenoiser{nrdGIId, nrd::Denoiser::REBLUR_DIFFUSE};
@@ -1361,10 +1384,10 @@ int activeDlssMode = 0;
     }
     nrd::RelaxSettings nrdDISettings{};
     nrdDISettings.enableAntiFirefly = true;
-    nrdDISettings.diffuseMaxAccumulatedFrameNum = 15;
+    nrdDISettings.diffuseMaxAccumulatedFrameNum = 18;
     nrdDISettings.diffuseMaxFastAccumulatedFrameNum = 1;
     nrdDISettings.historyFixFrameNum = 1;
-    nrdDISettings.specularMaxAccumulatedFrameNum = 15;
+    nrdDISettings.specularMaxAccumulatedFrameNum = 18;
     nrdDISettings.specularMaxFastAccumulatedFrameNum = 1;
     nrdDISettings.specularPrepassBlurRadius = 30.0f;
     nrdDISettings.specularPhiLuminance = 1.5f;
@@ -1431,6 +1454,7 @@ int activeDlssMode = 0;
     uint32_t dbg = 0, giBounces = 1, candIdx = 1;  
     const uint32_t candTable[6] = {1, 4, 8, 12, 16, 32};
     uint32_t frame = 0, numLights = 0, numTris = 0, nDir = 0;
+    bool fogWasOn = false;
     uint32_t numFullTris = 0, numProxyTris = 0;
     RtProxyParams rtProxyParams;                         
     bool nrdWasEnabled = false;
@@ -1882,6 +1906,15 @@ for (auto& nd : bvhNodes)
             }
         }
 #endif
+        const bool fogOn = world.fogEnabled && world.fogDensity > 0.0f;
+        setV(u.fogColor, world.fogColor); u.fogColor[3] = world.fogIntensity;
+        u.fogParams[0] = world.fogDensity; u.fogParams[1] = world.fogAnisotropy;
+        u.fogParams[2] = world.fogHeightFalloff; u.fogParams[3] = world.fogBaseHeight;
+        u.fogParams2[0] = world.fogDistance; u.fogParams2[1] = float(world.fogSteps);
+        u.fogParams2[2] = world.fogTemporal; u.fogParams2[3] = world.fogAmbient;
+        u.fogParams3[0] = fogOn ? 1.0f : 0.0f;
+        u.fogParams3[1] = fogOn && fogWasOn ? 1.0f : 0.0f;
+        fogWasOn = fogOn;
         std::memcpy(uboBuf.map, &u, sizeof(u));
 
         if (nrdEnabled) {
@@ -2003,6 +2036,13 @@ common.disocclusionThreshold = 0.01f;
                     vkCmdDispatch(cmd, (diW + 7) / 8, (diH + 7) / 8, 1);
                     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
                 }
+            }
+            if (i == 9 && fogOn) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fogPipe);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, playout, 0, 1, &sets[frame & 1], 0, nullptr);
+                // One texel per 16x16 pixels, 8x8 texels per group.
+                vkCmdDispatch(cmd, (renderW + 127) / 128, (renderH + 127) / 128, 1);
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
             }
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[i]);
         VkDescriptorSet passSet = i == 9 && nrdEnabled ? compositeSets[frame & 1] : sets[frame & 1];

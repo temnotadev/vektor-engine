@@ -491,6 +491,11 @@ struct World {
     float ssrTemporal = 0.90f;                       
     float ssrRt = 1.0f;                              
     float motionBlur = 0.0f;
+    bool fogEnabled = false;
+    float fogDensity = 0.04f, fogAnisotropy = 0.45f, fogHeightFalloff = 0.15f, fogBaseHeight = 0.0f;
+    float fogDistance = 40.0f, fogTemporal = 0.90f, fogAmbient = 0.15f, fogIntensity = 1.0f;
+    int fogSteps = 12;
+    V3 fogColor{0.90f, 0.92f, 0.95f};
     int dlssMode = 0;                                 
     V3 skyZenith{0.10f, 0.18f, 0.35f};                
     V3 skyHorizon{0.55f, 0.62f, 0.72f};               
@@ -528,6 +533,9 @@ struct World {
         playerController = false; playerGravity = true; playerGrounded = false; playerVelocityY = 0.0f;
         playerRadius = 0.3f; playerHeight = 1.8f; playerEyeHeight = 1.62f;
         playerSpeed = 4.5f; playerJumpSpeed = 5.2f;
+        fogEnabled = false; fogDensity = 0.04f; fogAnisotropy = 0.45f; fogHeightFalloff = 0.15f; fogBaseHeight = 0.0f;
+        fogDistance = 40.0f; fogTemporal = 0.90f; fogAmbient = 0.15f; fogIntensity = 1.0f; fogSteps = 12;
+        fogColor = {0.90f, 0.92f, 0.95f};
         skyZenith  = {0.10f, 0.18f, 0.35f};
         skyHorizon = {0.55f, 0.62f, 0.72f};
         skyIntensity = 0.5f;
@@ -1916,6 +1924,23 @@ private:
             if (t[1] == "on") w.motionBlur = 1.0f;
             else if (t[1] == "off") w.motionBlur = 0.0f;
             else w.motionBlur = std::clamp(num(t[1], ln), 0.0f, 1.0f);
+        } else if (c == "fog") {
+            const char* use = "fog on|off | density v | color r g b | anisotropy g | height base falloff | distance d | steps n | intensity v | ambient v | temporal v";
+            if (!need(t, 2, ln, use)) return;
+            if (t[1] == "on") w.fogEnabled = true;
+            else if (t[1] == "off") w.fogEnabled = false;
+            else if (t[1] == "color" && t.size() >= 5) w.fogColor = vec3(t, 2, ln);
+            else if (t[1] == "height" && t.size() >= 4) {
+                w.fogBaseHeight = num(t[2], ln);
+                w.fogHeightFalloff = std::max(0.0f, num(t[3], ln));
+            } else if (t.size() >= 3 && t[1] == "density") w.fogDensity = std::clamp(num(t[2], ln), 0.0f, 2.0f);
+            else if (t.size() >= 3 && t[1] == "anisotropy") w.fogAnisotropy = std::clamp(num(t[2], ln), -0.9f, 0.9f);
+            else if (t.size() >= 3 && t[1] == "distance") w.fogDistance = std::clamp(num(t[2], ln), 1.0f, 1000.0f);
+            else if (t.size() >= 3 && t[1] == "steps") w.fogSteps = static_cast<int>(std::clamp(num(t[2], ln), 4.0f, 64.0f));
+            else if (t.size() >= 3 && t[1] == "intensity") w.fogIntensity = std::max(0.0f, num(t[2], ln));
+            else if (t.size() >= 3 && t[1] == "ambient") w.fogAmbient = std::max(0.0f, num(t[2], ln));
+            else if (t.size() >= 3 && t[1] == "temporal") w.fogTemporal = std::clamp(num(t[2], ln), 0.0f, 0.98f);
+            else err(ln, std::string("usage: ") + use);
         } else if (c == "dlss") {
             if (!need(t, 2, ln, "dlss off|quality|balanced|performance|ultra-performance|ultra-quality")) return;
             if (t[1] == "off") w.dlssMode = 0;

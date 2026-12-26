@@ -26,6 +26,10 @@ layout(set = 0, binding = 1, std140) uniform FrameUBO {
         vec4  jitter;      
     vec4  ssrParams;
     vec4  motionBlurParams;
+    vec4 fogColor;      // rgb = albedo, w = light intensity
+    vec4 fogParams;     // density, anisotropy, height falloff, base height
+    vec4 fogParams2;    // max distance, steps, temporal blend, ambient
+    vec4 fogParams3;    // enabled, history valid
 } U;
 
 struct Tri {
@@ -230,6 +234,27 @@ bool occluded(vec3 o, vec3 d, float tmax) {
                           0x02, o, 1e-4, d, tmax);
     while (rayQueryProceedEXT(rq)) {}
     return rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+
+// DI visibility. The receiver comes from the full-detail BLAS (mask 0x01), so the
+// start of the shadow ray must test that same geometry, or the simplified proxy
+// makes surfaces shadow themselves. Past DI_NEAR_FIELD the cheaper proxy is used.
+// Set DI_NEAR_FIELD to 1e4 to trace DI entirely against the full mesh.
+const float DI_NEAR_FIELD = 0.25;
+
+bool occludedRange(vec3 o, vec3 d, float tmin, float tmax, uint mask) {
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, gTLAS, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                          mask, o, tmin, d, tmax);
+    while (rayQueryProceedEXT(rq)) {}
+    return rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+bool occludedDI(vec3 o, vec3 d, float tmax) {
+    if (tmax <= 1e-4) return false;
+    if (occludedRange(o, d, 1e-4, min(tmax, DI_NEAR_FIELD), 0x01u)) return true;
+    return tmax > DI_NEAR_FIELD && occludedRange(o, d, DI_NEAR_FIELD, tmax, 0x02u);
 }
 
 
