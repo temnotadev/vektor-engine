@@ -5,8 +5,72 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 55, rgba8) uniform image2D motionBlurImg;
 
-// finalImg.a is the UI mask written by composite.comp: 0 = UI pixel, 1 = scene.
-// Every pass between composite and this one must preserve it.
+// finalImg.a is the mask written by composite.comp: 0 = UI, 0.25 = world text,
+// 1 = scene. Every pass between composite and this one must preserve it.
+
+// Must match the UiBuffer layout in composite.comp.
+struct UiElementGpu {
+    vec4 rect;
+    vec4 color;
+    uvec4 meta;
+    uint chars[64];
+    uint advances[64];
+};
+const uint UI_FONT_FIRST_CHAR = 32u;
+const uint UI_FONT_GLYPH_COUNT = 95u;
+const uint UI_FONT_WIDTH = 48u;
+const uint UI_FONT_HEIGHT = 48u;
+const uint UI_FONT_WORDS_PER_ROW = 12u;
+struct WorldText {
+    vec4 origin;   // xyz = centre, w = line height
+    vec4 right;    // xyz = X axis, w = width in font units
+    vec4 up;       // xyz = Y axis, w = emission
+    vec4 color;
+    uvec4 meta;    // x = char count, y = billboard, z = on top
+    uint chars[16];
+};
+layout(set = 0, binding = 54, std430) readonly buffer UiBuffer {
+    uint uiCount;
+    uint uiFontEnabled;
+    uint uiPadding1;
+    uint uiPadding2;
+    UiElementGpu uiElements[64];
+    uint fontAtlas[UI_FONT_GLYPH_COUNT * UI_FONT_HEIGHT * UI_FONT_WORDS_PER_ROW];
+    uint textCount;
+    uint textPadding[3];
+    uint textAdvances[96];
+    WorldText worldTexts[64];
+};
+
+// Distance to the topmost world text quad under this pixel.
+bool worldTextDepth(uvec2 px, float sceneT, out float hitT) {
+    bool found = false;
+    hitT = 0.0;
+    vec3 ro = U.camPos.xyz;
+    vec3 rd = primaryDir(px);
+    float lineHeight = uiFontEnabled != 0u ? 48.0 : 7.0;
+    for (uint i = 0u; i < textCount; ++i) {
+        vec3 right = worldTexts[i].right.xyz;
+        vec3 up = worldTexts[i].up.xyz;
+        if (worldTexts[i].meta.y != 0u) {
+            right = normalize(U.camRight.xyz);
+            up = normalize(U.camUp.xyz);
+        }
+        vec3 normal = cross(right, up);
+        float denom = dot(rd, normal);
+        if (abs(denom) < 1e-4) continue;
+        float t = dot(worldTexts[i].origin.xyz - ro, normal) / denom;
+        if (t <= 0.0) continue;
+        if (worldTexts[i].meta.z == 0u && sceneT > 0.0 && t > sceneT + 1e-3) continue;
+        float unit = worldTexts[i].origin.w / lineHeight;
+        vec3 d = ro + rd * t - worldTexts[i].origin.xyz;
+        if (abs(dot(d, right) / unit) > worldTexts[i].right.w * 0.5 ||
+            abs(dot(d, up) / unit) > lineHeight * 0.5) continue;
+        hitT = t;                       // later texts are drawn on top
+        found = true;
+    }
+    return found;
+}
 
 bool projectCurrent(vec3 p, out vec2 px) {
     vec3 v = p - U.camPos.xyz;
@@ -47,14 +111,20 @@ void main() {
     vec4 nd = imageLoad(gND, ip);
 
     // UI pixels (and everything when blur is off) pass through untouched.
-    if (U.misc0.z == 0u || U.motionBlurParams.x <= 0.0 || maskA < 0.5) {
+    if (U.misc0.z == 0u || U.motionBlurParams.x <= 0.0 || maskA < 0.1) {
         imageStore(motionBlurImg, ip, vec4(current, maskA));
         return;
     }
 
-    bool isSky = nd.w <= 0.0;
+    // World text uses its own distance, not that of the surface behind it.
+    float depth = nd.w;
+    float textT;
+    bool isText = maskA < 0.5 && worldTextDepth(px, nd.w, textT);
+    if (isText) depth = textT;
+
+    bool isSky = depth <= 0.0;
     // Sky has no depth: use a far point so camera rotation still blurs it.
-    vec3 p = isSky ? worldPos(px, 5000.0) : worldPos(px, nd.w);
+    vec3 p = isSky ? worldPos(px, 5000.0) : worldPos(px, depth);
     vec3 n = isSky ? vec3(0.0) : normalize(nd.xyz);
     vec2 previousPx;
     if (!projectPrevious(p, previousPx)) {
@@ -64,7 +134,7 @@ void main() {
 
     vec2 currentPx = vec2(px) + 0.5;
     vec2 velocity = previousPx - currentPx;
-    if (!isSky) {
+    if (!isSky && !isText) {
         // Add per-object motion (moving/animated geometry).
         ivec2 previousIp = ivec2(floor(previousPx));
         if (historyValid(previousIp, p, n)) {
@@ -93,7 +163,7 @@ void main() {
     // Sample count scales with blur length: ~1 sample per 1.5px, 4..16.
     int sampleCount = clamp(int(ceil(blurLen / 1.5)), 4, 16);
     float jitter = ign(vec2(px));
-    float centerDepth = isSky ? 1e9 : nd.w;
+    float centerDepth = isSky ? 1e9 : depth;
 
     // Average in linear light (squared ~ gamma 2.0) so bright highlights streak
     // instead of being darkened by a gamma-space average.
@@ -107,13 +177,15 @@ void main() {
             any(greaterThanEqual(sampleIp, ivec2(U.misc0.xy)))) continue;
 
         vec4 s = imageLoad(finalImg, sampleIp);
-        if (s.a < 0.5) continue;                       // never pull UI into the scene
+        if (s.a < 0.1) continue;                       // never pull UI into the scene
 
         // Don't smear nearer foreground surfaces over a farther pixel.
         float sd = imageLoad(gND, sampleIp).w;
         float sampleDepth = sd > 0.0 ? sd : 1e9;
         float w = smoothstep(0.5, 0.85, sampleDepth / centerDepth);
         w = max(w, 0.05);
+        // gND holds the surface behind text, so let text samples streak freely.
+        if (s.a < 0.5) w = 1.0;
 
         sum += s.rgb * s.rgb * w;
         weight += w;

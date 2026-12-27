@@ -337,8 +337,8 @@ void main() {
     vec2 screenSize = vec2(U.misc0.xy);
     vec2 screenPx = vec2(px) + 0.5;
     // Drawn after exposure and tonemapping so the colour stays unaffected by the scene.
-    // Text pixels share the UI mask, which keeps motion blur off them.
-    bool uiPixel = drawWorldText(px, nd.w, color);
+    bool worldTextPixel = drawWorldText(px, nd.w, color);
+    bool uiPixel = false;
     for (uint i = 0u; i < uiCount; ++i) {
         if (uiElements[i].meta.y == 0u || uiElements[i].color.a <= 0.0) continue;
         vec4 rect = uiElements[i].rect;
@@ -407,5 +407,6 @@ void main() {
             }
         }
     }
-    imageStore(finalImg, ip, vec4(color, uiPixel ? 0.0 : 1.0));
+    // Mask: 0 = UI, 0.25 = world text (untinted, but motion blurred), 1 = scene.
+    imageStore(finalImg, ip, vec4(color, uiPixel ? 0.0 : (worldTextPixel ? 0.25 : 1.0)));
 }

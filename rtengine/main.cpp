@@ -1398,9 +1398,9 @@ int activeDlssMode = 0;
     nrdDISettings.antilagSettings.resetAmount        = 0.8f; // uncomment to force stronger resets on large changes
 
     nrd::ReblurSettings nrdGISettings{};
-    nrdGISettings.maxAccumulatedFrameNum = 8;
-    nrdGISettings.maxFastAccumulatedFrameNum = 2;
-    nrdGISettings.maxStabilizedFrameNum = 0;
+    nrdGISettings.maxAccumulatedFrameNum = 18;
+    nrdGISettings.maxFastAccumulatedFrameNum = 5;
+    nrdGISettings.maxStabilizedFrameNum = 3;
     nrdResult = nrdDIIntegration.SetDenoiserSettings(nrdDIId, &nrdDISettings);
     if (nrdResult != nrd::Result::SUCCESS) {
         std::fprintf(stderr, "NRD DI configuration failed (%u)\n", static_cast<uint32_t>(nrdResult));
