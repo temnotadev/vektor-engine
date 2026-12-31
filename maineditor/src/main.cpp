@@ -56,6 +56,20 @@ struct EditorIcons {
     GLuint move = 0;
     GLuint scale = 0;
     GLuint sound = 0;
+    GLuint chevronDown = 0;
+    GLuint chevronRight = 0;
+    GLuint trash = 0;
+    GLuint close = 0;
+    GLuint minimize = 0;
+    GLuint maximize = 0;
+    GLuint restore = 0;
+    GLuint check = 0;
+    GLuint sphere = 0;
+    GLuint collider = 0;
+    GLuint text = 0;
+    GLuint image = 0;
+    GLuint model = 0;
+    GLuint file = 0;
 };
 static EditorIcons gIcons;
 
@@ -473,6 +487,46 @@ struct Editor {
     }
 };
 
+static void DrawIcon(ImDrawList* dl, GLuint tex, ImVec2 c, float size,
+                     ImU32 col = IM_COL32(215, 215, 218, 255)) {
+    if (!tex) return;
+    const float h = size * 0.5f;
+    dl->AddImage((ImTextureID)(intptr_t)tex, ImVec2(c.x - h, c.y - h), ImVec2(c.x + h, c.y + h),
+                 ImVec2(0, 0), ImVec2(1, 1), col);
+}
+
+static bool IconCheckbox(const char* label, bool* v) {
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0, 0, 0, 0));
+    const bool changed = ImGui::Checkbox(label, v);
+    ImGui::PopStyleColor();
+    if (*v) {
+        const ImVec2 p = ImGui::GetItemRectMin();
+        const float h = ImGui::GetFrameHeight();
+        DrawIcon(ImGui::GetWindowDrawList(), gIcons.check, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h - 6.0f);
+    }
+    return changed;
+}
+
+static bool IconBeginCombo(const char* label, const char* preview) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::CalcItemWidth();
+    const float h = ImGui::GetFrameHeight();
+    const bool open = ImGui::BeginCombo(label, preview, ImGuiComboFlags_NoArrowButton);
+    // dl still belongs to the parent window, even while the popup is open.
+    DrawIcon(dl, gIcons.chevronDown, ImVec2(p.x + w - 11.0f, p.y + h * 0.5f), 8.0f);
+    return open;
+}
+
+static bool IconMenuItem(const char* label, const char* shortcut, bool selected) {
+    const bool pressed = ImGui::MenuItem(label, shortcut);
+    if (selected) {
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        DrawIcon(ImGui::GetWindowDrawList(), gIcons.check, ImVec2(b.x - 6.0f, (a.y + b.y) * 0.5f), 10.0f);
+    }
+    return pressed;
+}
+
 static std::string MakeUniqueMaterialId(const Scene& scene, const std::string& requestedId) {
     const std::string base = MakeAssetId(requestedId);
     std::string id = base;
@@ -485,7 +539,7 @@ static std::string MakeUniqueMaterialId(const Scene& scene, const std::string& r
 static bool MaterialTextureCombo(const char* label, std::string& textureId, const Scene& scene) {
     bool changed = false;
     const char* preview = textureId.empty() ? "<none>" : textureId.c_str();
-    if (ImGui::BeginCombo(label, preview)) {
+    if (IconBeginCombo(label, preview)) {
         if (ImGui::Selectable("<none>", textureId.empty())) {
             textureId.clear();
             changed = true;
@@ -526,7 +580,7 @@ static bool DrawMaterialEditor(Editor& ed, Material& material, const std::string
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x;
         const float h = 28.0f;
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(32, 32, 36, 255), 4.0f);
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(32, 32, 36, 255));
         if (gIcons.material) {
             dl->AddImage((ImTextureID)(intptr_t)gIcons.material,
                          ImVec2(p.x + 9.0f, p.y + (h - 14.0f) * 0.5f),
@@ -544,7 +598,7 @@ static bool DrawMaterialEditor(Editor& ed, Material& material, const std::string
                                    (int)(std::clamp(material.color.y, 0.0f, 1.0f) * 255.0f),
                                    (int)(std::clamp(material.color.z, 0.0f, 1.0f) * 255.0f), 255),
                           2.0f);
-        dl->AddRect(swatchMin, swatchMax, IM_COL32(220, 220, 226, 90), 2.0f);
+        dl->AddRect(swatchMin, swatchMax, IM_COL32(220, 220, 226, 90));
         ImGui::Dummy(ImVec2(0, h + 2.0f));
     }
 
@@ -566,7 +620,7 @@ static bool DrawMaterialEditor(Editor& ed, Material& material, const std::string
     changed |= ImGui::SliderFloat("Metallic", &material.metallic, 0.0f, 1.0f);
     changed |= ImGui::SliderFloat("Reflectivity", &material.reflectivity, 0.0f, 1.0f);
     changed |= ImGui::DragFloat("Tiling", &material.tiling, 0.05f, 0.0f, 64.0f, "%.2f");
-    changed |= ImGui::Checkbox("Reflections", &material.ssr);
+    changed |= IconCheckbox("Reflections", &material.ssr);
     return changed;
 }
 
@@ -862,13 +916,13 @@ static void drawObjectOutline(Renderer& renderer, const SceneObject& o, const Ve
     renderer.drawLineSegments(verts, color);
 }
 
-static const ImVec4 kAccent      = ImVec4(0.24f, 0.51f, 0.95f, 1.00f);
-static const ImVec4 kAccentHover = ImVec4(0.33f, 0.60f, 1.00f, 1.00f);
+static const ImVec4 kAccent      = ImVec4(0.42f, 0.42f, 0.42f, 1.00f);
+static const ImVec4 kAccentHover = ImVec4(0.52f, 0.52f, 0.52f, 1.00f);
 static const ImVec4 kTextMuted   = ImVec4(0.55f, 0.55f, 0.55f, 1.00f);
 
-static const ImU32 kAxisXCol = IM_COL32(198, 82, 114, 255);
-static const ImU32 kAxisYCol = IM_COL32(122, 192, 74, 255);
-static const ImU32 kAxisZCol = IM_COL32(74, 142, 220, 255);
+static const ImU32 kAxisXCol = IM_COL32(222, 74, 108, 255);
+static const ImU32 kAxisYCol = IM_COL32(170, 232, 90, 255);
+static const ImU32 kAxisZCol = IM_COL32(110, 156, 242, 255);
 
 static void ApplyLauraTheme() {
     ImGuiStyle& style = ImGui::GetStyle();
@@ -876,28 +930,28 @@ static void ApplyLauraTheme() {
 
     c[ImGuiCol_Text]                  = ImVec4(0.87f, 0.87f, 0.88f, 1.00f);
     c[ImGuiCol_TextDisabled]          = ImVec4(0.48f, 0.48f, 0.50f, 1.00f);
-    c[ImGuiCol_WindowBg]              = ImVec4(0.075f, 0.075f, 0.080f, 1.00f);
-    c[ImGuiCol_ChildBg]               = ImVec4(0.106f, 0.106f, 0.112f, 1.00f);
-    c[ImGuiCol_PopupBg]               = ImVec4(0.118f, 0.118f, 0.126f, 0.98f);
-    c[ImGuiCol_Border]                = ImVec4(0.185f, 0.185f, 0.195f, 1.00f);
+    c[ImGuiCol_WindowBg]              = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
+    c[ImGuiCol_ChildBg]               = ImVec4(0.141f, 0.141f, 0.141f, 1.00f);
+    c[ImGuiCol_PopupBg]               = ImVec4(0.118f, 0.118f, 0.118f, 1.00f);
+    c[ImGuiCol_Border]                = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
     c[ImGuiCol_BorderShadow]          = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-    c[ImGuiCol_FrameBg]               = ImVec4(0.142f, 0.142f, 0.150f, 1.00f);
-    c[ImGuiCol_FrameBgHovered]        = ImVec4(0.180f, 0.180f, 0.190f, 1.00f);
-    c[ImGuiCol_FrameBgActive]         = ImVec4(0.215f, 0.215f, 0.225f, 1.00f);
-    c[ImGuiCol_TitleBg]               = ImVec4(0.065f, 0.065f, 0.070f, 1.00f);
-    c[ImGuiCol_TitleBgActive]         = ImVec4(0.075f, 0.075f, 0.080f, 1.00f);
-    c[ImGuiCol_MenuBarBg]             = ImVec4(0.075f, 0.075f, 0.080f, 1.00f);
-    c[ImGuiCol_ScrollbarBg]           = ImVec4(0.090f, 0.090f, 0.096f, 1.00f);
+    c[ImGuiCol_FrameBg]               = ImVec4(0.220f, 0.220f, 0.220f, 1.00f);
+    c[ImGuiCol_FrameBgHovered]        = ImVec4(0.267f, 0.267f, 0.267f, 1.00f);
+    c[ImGuiCol_FrameBgActive]         = ImVec4(0.314f, 0.314f, 0.314f, 1.00f);
+    c[ImGuiCol_TitleBg]               = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
+    c[ImGuiCol_TitleBgActive]         = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
+    c[ImGuiCol_MenuBarBg]             = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
+    c[ImGuiCol_ScrollbarBg]           = ImVec4(0.118f, 0.118f, 0.118f, 1.00f);
     c[ImGuiCol_ScrollbarGrab]         = ImVec4(0.260f, 0.260f, 0.272f, 1.00f);
     c[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.330f, 0.330f, 0.345f, 1.00f);
     c[ImGuiCol_ScrollbarGrabActive]   = ImVec4(0.400f, 0.400f, 0.420f, 1.00f);
-    c[ImGuiCol_Button]                = ImVec4(0.172f, 0.172f, 0.182f, 1.00f);
-    c[ImGuiCol_ButtonHovered]         = ImVec4(0.225f, 0.225f, 0.238f, 1.00f);
-    c[ImGuiCol_ButtonActive]          = ImVec4(0.270f, 0.270f, 0.285f, 1.00f);
-    c[ImGuiCol_Header]                = ImVec4(0.205f, 0.205f, 0.218f, 1.00f);
-    c[ImGuiCol_HeaderHovered]         = ImVec4(0.250f, 0.250f, 0.264f, 1.00f);
-    c[ImGuiCol_HeaderActive]          = ImVec4(0.285f, 0.285f, 0.300f, 1.00f);
-    c[ImGuiCol_Separator]             = ImVec4(0.185f, 0.185f, 0.195f, 1.00f);
+    c[ImGuiCol_Button]                = ImVec4(0.220f, 0.220f, 0.220f, 1.00f);
+    c[ImGuiCol_ButtonHovered]         = ImVec4(0.275f, 0.275f, 0.275f, 1.00f);
+    c[ImGuiCol_ButtonActive]          = ImVec4(0.329f, 0.329f, 0.329f, 1.00f);
+    c[ImGuiCol_Header]                = ImVec4(0.204f, 0.204f, 0.204f, 1.00f);
+    c[ImGuiCol_HeaderHovered]         = ImVec4(0.259f, 0.259f, 0.259f, 1.00f);
+    c[ImGuiCol_HeaderActive]          = ImVec4(0.306f, 0.306f, 0.306f, 1.00f);
+    c[ImGuiCol_Separator]             = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
     c[ImGuiCol_SeparatorHovered]      = kAccent;
     c[ImGuiCol_SeparatorActive]       = kAccentHover;
     c[ImGuiCol_Tab]                   = ImVec4(0.105f, 0.105f, 0.111f, 1.00f);
@@ -905,23 +959,23 @@ static void ApplyLauraTheme() {
     c[ImGuiCol_TabActive]             = ImVec4(0.140f, 0.140f, 0.148f, 1.00f);
     c[ImGuiCol_TabUnfocused]          = ImVec4(0.105f, 0.105f, 0.111f, 1.00f);
     c[ImGuiCol_TabUnfocusedActive]    = ImVec4(0.120f, 0.120f, 0.128f, 1.00f);
-    c[ImGuiCol_TextSelectedBg]        = ImVec4(0.28f, 0.55f, 0.92f, 0.35f);
+    c[ImGuiCol_TextSelectedBg]        = ImVec4(0.60f, 0.60f, 0.60f, 0.35f);
     c[ImGuiCol_DragDropTarget]        = kAccent;
-    c[ImGuiCol_CheckMark]             = ImVec4(0.36f, 0.64f, 1.00f, 1.00f);
-    c[ImGuiCol_SliderGrab]            = ImVec4(0.32f, 0.58f, 0.98f, 1.00f);
-    c[ImGuiCol_SliderGrabActive]      = ImVec4(0.42f, 0.68f, 1.00f, 1.00f);
+    c[ImGuiCol_CheckMark]             = ImVec4(0.90f, 0.90f, 0.90f, 1.00f);
+    c[ImGuiCol_SliderGrab]            = ImVec4(0.55f, 0.55f, 0.55f, 1.00f);
+    c[ImGuiCol_SliderGrabActive]      = ImVec4(0.70f, 0.70f, 0.70f, 1.00f);
     c[ImGuiCol_NavHighlight]          = kAccent;
 
-    style.WindowRounding    = 6.0f;
-    style.ChildRounding     = 6.0f;
-    style.FrameRounding     = 3.0f;
-    style.PopupRounding     = 5.0f;
-    style.ScrollbarRounding = 4.0f;
-    style.GrabRounding      = 3.0f;
+    style.WindowRounding    = 0.0f;
+    style.ChildRounding     = 0.0f;
+    style.FrameRounding     = 0.0f;
+    style.PopupRounding     = 0.0f;
+    style.ScrollbarRounding = 0.0f;
+    style.GrabRounding      = 0.0f;
     style.TabRounding       = 0.0f;
 
     style.WindowBorderSize  = 0.0f;
-    style.ChildBorderSize   = 1.0f;
+    style.ChildBorderSize   = 0.0f;
     style.FrameBorderSize   = 0.0f;
     style.TabBorderSize     = 0.0f;
     style.PopupBorderSize   = 1.0f;
@@ -937,106 +991,6 @@ static void ApplyLauraTheme() {
     style.WindowMenuButtonPosition = ImGuiDir_None;
 }
 
-static void DrawChevron(ImDrawList* dl, ImVec2 center, float size, bool down, ImU32 col) {
-    if (down) {
-        dl->AddTriangleFilled(ImVec2(center.x - size * 0.5f, center.y - size * 0.28f),
-                              ImVec2(center.x + size * 0.5f, center.y - size * 0.28f),
-                              ImVec2(center.x, center.y + size * 0.36f), col);
-    } else {
-        dl->AddTriangleFilled(ImVec2(center.x - size * 0.28f, center.y - size * 0.5f),
-                              ImVec2(center.x - size * 0.28f, center.y + size * 0.5f),
-                              ImVec2(center.x + size * 0.38f, center.y), col);
-    }
-}
-
-static void DrawPlayGlyph(ImVec2 pos, float size, ImU32 col) {
-    ImGui::GetWindowDrawList()->AddTriangleFilled(
-        ImVec2(pos.x + size * 0.30f, pos.y + size * 0.22f),
-        ImVec2(pos.x + size * 0.30f, pos.y + size * 0.78f),
-        ImVec2(pos.x + size * 0.76f, pos.y + size * 0.50f), col);
-}
-
-static void DrawFolderIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col) {
-    dl->AddRectFilled(ImVec2(pos.x, pos.y + size * 0.2f), ImVec2(pos.x + size * 0.5f, pos.y + size * 0.4f), col, 1.0f);
-    dl->AddRectFilled(ImVec2(pos.x, pos.y + size * 0.3f), ImVec2(pos.x + size, pos.y + size * 0.8f), col, 1.5f);
-}
-
-static void DrawTrashIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col) {
-    dl->AddRectFilled(ImVec2(pos.x + size * 0.16f, pos.y + size * 0.12f),
-                      ImVec2(pos.x + size * 0.84f, pos.y + size * 0.25f), col, 1.0f);
-    dl->AddRectFilled(ImVec2(pos.x + size * 0.38f, pos.y + size * 0.03f),
-                      ImVec2(pos.x + size * 0.62f, pos.y + size * 0.12f), col, 1.0f);
-    dl->AddRectFilled(ImVec2(pos.x + size * 0.23f, pos.y + size * 0.30f),
-                      ImVec2(pos.x + size * 0.77f, pos.y + size * 0.93f), col, 1.0f);
-    const ImU32 cut = IM_COL32(52, 52, 52, 255);
-    dl->AddLine(ImVec2(pos.x + size * 0.42f, pos.y + size * 0.40f),
-                ImVec2(pos.x + size * 0.42f, pos.y + size * 0.82f), cut, 1.2f);
-    dl->AddLine(ImVec2(pos.x + size * 0.58f, pos.y + size * 0.40f),
-                ImVec2(pos.x + size * 0.58f, pos.y + size * 0.82f), cut, 1.2f);
-}
-
-static void DrawComponentGlyph(ImDrawList* dl, ImVec2 c, int kind, ImU32 col) {
-    if (kind == 0) {
-        dl->AddLine(ImVec2(c.x - 5, c.y), ImVec2(c.x + 5, c.y), col, 1.3f);
-        dl->AddLine(ImVec2(c.x, c.y - 5), ImVec2(c.x, c.y + 5), col, 1.3f);
-        dl->AddTriangleFilled(ImVec2(c.x + 6, c.y), ImVec2(c.x + 3, c.y - 2), ImVec2(c.x + 3, c.y + 2), col);
-        dl->AddTriangleFilled(ImVec2(c.x - 6, c.y), ImVec2(c.x - 3, c.y - 2), ImVec2(c.x - 3, c.y + 2), col);
-        dl->AddTriangleFilled(ImVec2(c.x, c.y - 6), ImVec2(c.x - 2, c.y - 3), ImVec2(c.x + 2, c.y - 3), col);
-        dl->AddTriangleFilled(ImVec2(c.x, c.y + 6), ImVec2(c.x - 2, c.y + 3), ImVec2(c.x + 2, c.y + 3), col);
-    } else if (kind == 1) {
-        dl->AddCircle(c, 5.0f, col, 14, 1.2f);
-        dl->AddCircleFilled(ImVec2(c.x + 1.4f, c.y - 1.4f), 1.8f, col);
-    } else if (kind == 2) {
-        dl->AddCircle(c, 5.0f, col, 14, 1.2f);
-        dl->AddLine(ImVec2(c.x - 4.3f, c.y + 1.6f), ImVec2(c.x + 4.3f, c.y + 1.6f), col, 1.0f);
-    } else if (kind == 3) {
-        dl->AddRect(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), col, 1.0f, 0, 1.2f);
-        dl->AddCircleFilled(c, 1.9f, col);
-    } else if (kind == 4) {
-        dl->AddCircle(c, 3.6f, col, 12, 1.2f);
-        for (int i = 0; i < 8; ++i) {
-            const float a = (float)i * 3.14159265f * 0.25f;
-            dl->AddLine(ImVec2(c.x + std::cos(a) * 5.2f, c.y + std::sin(a) * 5.2f),
-                        ImVec2(c.x + std::cos(a) * 6.6f, c.y + std::sin(a) * 6.6f), col, 1.1f);
-        }
-    } else {
-        dl->AddRect(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), col, 1.0f, 0, 1.2f);
-    }
-}
-
-static void DrawAssetGlyph(ImDrawList* dl, ImVec2 c, float size, bool folder,
-                           const std::string& ext, ImU32 col) {
-    const bool image = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
-                        ext == ".bmp" || ext == ".tga" || ext == ".hdr");
-    const bool model = (ext == ".obj" || ext == ".fbx");
-    if (folder) {
-        dl->AddRectFilled(ImVec2(c.x - size * 0.5f, c.y - size * 0.32f),
-                          ImVec2(c.x - size * 0.05f, c.y - size * 0.14f), col, 1.0f);
-        dl->AddRectFilled(ImVec2(c.x - size * 0.5f, c.y - size * 0.20f),
-                          ImVec2(c.x + size * 0.5f, c.y + size * 0.38f), col, 2.0f);
-    } else if (image) {
-        dl->AddRect(ImVec2(c.x - size * 0.42f, c.y - size * 0.32f),
-                    ImVec2(c.x + size * 0.42f, c.y + size * 0.32f), col, 2.0f, 0, 1.4f);
-        dl->AddCircleFilled(ImVec2(c.x + size * 0.15f, c.y - size * 0.12f), size * 0.075f, col);
-        dl->AddTriangleFilled(ImVec2(c.x - size * 0.34f, c.y + size * 0.26f),
-                              ImVec2(c.x - size * 0.02f, c.y - size * 0.05f),
-                              ImVec2(c.x + size * 0.30f, c.y + size * 0.26f), col);
-    } else if (model) {
-        dl->AddRect(ImVec2(c.x - size * 0.34f, c.y - size * 0.30f),
-                    ImVec2(c.x + size * 0.34f, c.y + size * 0.34f), col, 1.5f, 0, 1.4f);
-        dl->AddLine(ImVec2(c.x - size * 0.34f, c.y - size * 0.30f), ImVec2(c.x, c.y - size * 0.06f), col, 1.2f);
-        dl->AddLine(ImVec2(c.x + size * 0.34f, c.y - size * 0.30f), ImVec2(c.x, c.y - size * 0.06f), col, 1.2f);
-        dl->AddLine(ImVec2(c.x, c.y - size * 0.06f), ImVec2(c.x, c.y + size * 0.34f), col, 1.0f);
-    } else {
-        dl->AddRect(ImVec2(c.x - size * 0.32f, c.y - size * 0.36f),
-                    ImVec2(c.x + size * 0.32f, c.y + size * 0.36f), col, 2.0f, 0, 1.3f);
-        dl->AddLine(ImVec2(c.x - size * 0.18f, c.y - size * 0.08f),
-                    ImVec2(c.x + size * 0.18f, c.y - size * 0.08f), col, 1.2f);
-        dl->AddLine(ImVec2(c.x - size * 0.18f, c.y + size * 0.08f),
-                    ImVec2(c.x + size * 0.18f, c.y + size * 0.08f), col, 1.2f);
-    }
-}
-
 static std::string EllipsizeText(const std::string& text, float maxWidth) {
     if (ImGui::CalcTextSize(text.c_str()).x <= maxWidth) return text;
     std::string result = text;
@@ -1047,29 +1001,7 @@ static std::string EllipsizeText(const std::string& text, float maxWidth) {
 }
 
 static const float kTitleBarHeight = 32.0f;
-static const ImVec4 kTitleBarBg = ImVec4(0.075f, 0.075f, 0.075f, 1.0f);
-
-static void DrawMinimizeGlyph(ImDrawList* dl, ImVec2 c, ImU32 col) {
-    dl->AddLine(ImVec2(c.x - 5.0f, c.y + 0.5f), ImVec2(c.x + 5.0f, c.y + 0.5f), col, 1.0f);
-}
-
-static void DrawMaximizeGlyph(ImDrawList* dl, ImVec2 c, ImU32 col, bool restore, ImU32 bg) {
-    if (!restore) {
-        dl->AddRect(ImVec2(c.x - 5.0f, c.y - 5.0f), ImVec2(c.x + 5.0f, c.y + 5.0f),
-                    col, 0.0f, 0, 1.0f);
-    } else {
-        dl->AddRect(ImVec2(c.x - 1.5f, c.y - 5.5f), ImVec2(c.x + 5.5f, c.y + 1.5f),
-                    col, 0.0f, 0, 1.0f);
-        dl->AddRectFilled(ImVec2(c.x - 5.0f, c.y - 1.5f), ImVec2(c.x + 2.0f, c.y + 5.5f), bg);
-        dl->AddRect(ImVec2(c.x - 5.5f, c.y - 1.0f), ImVec2(c.x + 1.5f, c.y + 5.5f),
-                    col, 0.0f, 0, 1.0f);
-    }
-}
-
-static void DrawCloseGlyph(ImDrawList* dl, ImVec2 c, ImU32 col) {
-    dl->AddLine(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), col, 1.1f);
-    dl->AddLine(ImVec2(c.x + 4.5f, c.y - 4.5f), ImVec2(c.x - 4.5f, c.y + 4.5f), col, 1.1f);
-}
+static const ImVec4 kTitleBarBg = ImVec4(0.078f, 0.078f, 0.078f, 1.0f);
 
 static bool TitleBarButton(const char* id, float w, float h, bool closeStyle) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
@@ -1112,40 +1044,27 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
     const float btnW = 46.0f;
     const bool maximized = glfwGetWindowAttrib(win, GLFW_MAXIMIZED) != 0;
 
-    char fpsLabel[32];
-    std::snprintf(fpsLabel, sizeof(fpsLabel), "%.0f FPS", io.Framerate);
-    const float fpsW = ImGui::CalcTextSize(fpsLabel).x;
-
     const float rightClusterW = btnW * 3.0f;
-    const float fpsPillW = fpsW + 26.0f;
-    const float fpsX = barW - rightClusterW - 12.0f - fpsPillW;
     const float playW = 26.0f;
-    const float playX = fpsX - 10.0f - playW;
-    const float rightStart = showPerf ? playX : (barW - rightClusterW);
+    const float playX = std::floor((barW - playW) * 0.5f);
+    const float rightStart = barW - rightClusterW;
 
     float menuRight = 0.0f;
 
     if (ImGui::BeginMenuBar()) {
         const float iconSize = 18.0f;
         const ImVec2 iconMin(barPos.x + 12.0f, barPos.y + (barH - iconSize) * 0.5f);
-        if (iconTex) {
-            dl->AddImage((ImTextureID)(intptr_t)iconTex, iconMin,
-                         ImVec2(iconMin.x + iconSize, iconMin.y + iconSize),
-                         ImVec2(0, 0), ImVec2(1, 1), IM_COL32(220, 220, 220, 255));
-        } else {
-            dl->AddCircleFilled(ImVec2(iconMin.x + iconSize * 0.5f, iconMin.y + iconSize * 0.5f),
-                                iconSize * 0.34f, IM_COL32(210, 210, 210, 255), 12);
-        }
+        DrawIcon(dl, iconTex, ImVec2(iconMin.x + iconSize * 0.5f, iconMin.y + iconSize * 0.5f), iconSize);
 
         ImGui::SetCursorPosX(iconMin.x - barPos.x + iconSize + 14.0f);
         drawMenus();
         menuRight = ImGui::GetCursorScreenPos().x - barPos.x;
 
-        const float maxLabelW = std::min(barW * 0.40f, rightStart - menuRight - 24.0f);
+        const float maxLabelW = std::min(barW * 0.25f, rightStart - menuRight - 24.0f);
         if (maxLabelW > 24.0f) {
             const std::string label = EllipsizeText(projectName, maxLabelW);
             const ImVec2 labelSize = ImGui::CalcTextSize(label.c_str());
-            float labelX = std::floor((barW - labelSize.x) * 0.5f);
+            float labelX = std::floor(showPerf ? rightStart - labelSize.x - 14.0f : (barW - labelSize.x) * 0.5f);
             labelX = std::max(labelX, menuRight + 10.0f);
             ImGui::SetCursorScreenPos(ImVec2(barPos.x + labelX,
                                              barPos.y + (barH - labelSize.y) * 0.5f - padY));
@@ -1167,26 +1086,8 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
                 ImGui::SetTooltip("Simulate scene");
             }
             const float iconSize = 16.0f;
-            if (gIcons.play) {
-                dl->AddImage((ImTextureID)(intptr_t)gIcons.play,
-                             ImVec2(pc.x - iconSize * 0.5f, pc.y - iconSize * 0.5f),
-                             ImVec2(pc.x + iconSize * 0.5f, pc.y + iconSize * 0.5f),
-                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(224, 224, 228, 255));
-            } else {
-                DrawPlayGlyph(ImVec2(pc.x - iconSize * 0.5f, pc.y - iconSize * 0.5f),
-                              iconSize, IM_COL32(224, 224, 228, 255));
-            }
+            DrawIcon(dl, gIcons.play, pc, 14.0f, IM_COL32(235, 235, 238, 255));
             ImGui::PopStyleVar();
-
-            const float pillH = 18.0f;
-            const ImVec2 pillMin(barPos.x + fpsX, barPos.y + (barH - pillH) * 0.5f);
-            dl->AddRectFilled(pillMin, ImVec2(pillMin.x + fpsPillW, pillMin.y + pillH),
-                              IM_COL32(255, 255, 255, 14), 9.0f);
-            dl->AddCircleFilled(ImVec2(pillMin.x + 10.0f, pillMin.y + pillH * 0.5f), 2.6f,
-                                IM_COL32(118, 196, 120, 255), 12);
-            ImGui::SetCursorScreenPos(ImVec2(pillMin.x + 17.0f,
-                                             pillMin.y + (pillH - ImGui::GetTextLineHeight()) * 0.5f - padY));
-            ImGui::TextColored(ImVec4(0.66f, 0.66f, 0.70f, 1.0f), "%s", fpsLabel);
         }
 
         ImGui::SetCursorScreenPos(ImVec2(barPos.x + barW - btnW * 3.0f, barPos.y));
@@ -1194,8 +1095,7 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
         {
             const ImVec2 a = ImGui::GetItemRectMin();
             const ImVec2 b = ImGui::GetItemRectMax();
-            DrawMinimizeGlyph(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f),
-                              IM_COL32(205, 205, 205, 255));
+            DrawIcon(dl, gIcons.minimize, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), 12.0f);
         }
 
         ImGui::SetCursorScreenPos(ImVec2(barPos.x + barW - btnW * 2.0f, barPos.y));
@@ -1206,9 +1106,8 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
         {
             const ImVec2 a = ImGui::GetItemRectMin();
             const ImVec2 b = ImGui::GetItemRectMax();
-            DrawMaximizeGlyph(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f),
-                              IM_COL32(205, 205, 205, 255), maximized,
-                              IM_COL32(19, 19, 19, 255));
+            DrawIcon(dl, maximized ? gIcons.restore : gIcons.maximize,
+                     ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), 12.0f);
         }
 
         ImGui::SetCursorScreenPos(ImVec2(barPos.x + barW - btnW, barPos.y));
@@ -1216,8 +1115,7 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
         {
             const ImVec2 a = ImGui::GetItemRectMin();
             const ImVec2 b = ImGui::GetItemRectMax();
-            DrawCloseGlyph(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f),
-                           IM_COL32(225, 225, 225, 255));
+            DrawIcon(dl, gIcons.close, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), 12.0f);
         }
 
         dl->AddLine(ImVec2(barPos.x, barPos.y + barH - 0.5f),
@@ -1358,38 +1256,25 @@ static int PanelHeader(const PanelTabDef* tabs, int count, int active) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
     const float ww = ImGui::GetWindowWidth();
-    const float h = 32.0f;
+    const float h = 24.0f;
 
-    dl->AddRectFilled(wp, ImVec2(wp.x + ww, wp.y + h), IM_COL32(24, 24, 26, 255),
-                      6.0f, ImDrawFlags_RoundCornersTop);
-    dl->AddLine(ImVec2(wp.x, wp.y + h - 0.5f), ImVec2(wp.x + ww, wp.y + h - 0.5f),
-                IM_COL32(14, 14, 15, 255), 1.0f);
+    dl->AddRectFilled(wp, ImVec2(wp.x + ww, wp.y + h), IM_COL32(27, 27, 27, 255));
 
     int clickedTab = -1;
-    float x = wp.x + 6.0f;
+    float x = wp.x;
     for (int i = 0; i < count; ++i) {
         const float textW = ImGui::CalcTextSize(tabs[i].label).x;
-        const float tabW = 13.0f + (tabs[i].icon ? 20.0f : 0.0f) + textW + 13.0f;
+        const float tabW = 6.0f + (tabs[i].icon ? 19.0f : 0.0f) + textW + 8.0f;
         const ImVec2 tmin(x, wp.y);
         const ImVec2 tmax(x + tabW, wp.y + h);
         const bool hovered = ImGui::IsMouseHoveringRect(tmin, tmax) && ImGui::IsWindowHovered();
         const bool isActive = (i == active);
 
-        if (isActive) {
-            dl->AddRectFilled(ImVec2(tmin.x + 2.0f, wp.y + 6.0f),
-                              ImVec2(tmax.x - 2.0f, wp.y + h),
-                              IM_COL32(34, 34, 37, 255), 5.0f, ImDrawFlags_RoundCornersTop);
-            dl->AddRectFilled(ImVec2(tmin.x + 11.0f, wp.y + h - 2.0f),
-                              ImVec2(tmax.x - 11.0f, wp.y + h),
-                              ImGui::GetColorU32(kAccent), 1.0f);
-        } else if (hovered) {
-            dl->AddRectFilled(ImVec2(tmin.x + 2.0f, wp.y + 6.0f),
-                              ImVec2(tmax.x - 2.0f, wp.y + h),
-                              IM_COL32(29, 29, 32, 255), 5.0f, ImDrawFlags_RoundCornersTop);
-        }
+        if (isActive || hovered)
+            dl->AddRectFilled(tmin, tmax, isActive ? IM_COL32(40, 40, 40, 255) : IM_COL32(34, 34, 34, 255));
 
         const float iconSize = 14.0f;
-        float textX = tmin.x + 13.0f;
+        float textX = tmin.x + 6.0f;
         if (tabs[i].icon) {
             const float iy = wp.y + (h - iconSize) * 0.5f;
             dl->AddImage((ImTextureID)(intptr_t)tabs[i].icon,
@@ -1397,14 +1282,12 @@ static int PanelHeader(const PanelTabDef* tabs, int count, int active) {
                          ImVec2(0, 0), ImVec2(1, 1),
                          isActive ? IM_COL32(232, 232, 236, 255)
                                   : IM_COL32(148, 148, 154, 255));
-            textX += iconSize + 6.0f;
+            textX += iconSize + 5.0f;
         }
-        if (gFontSemibold) ImGui::PushFont(gFontSemibold);
         const ImU32 textCol = isActive ? IM_COL32(233, 233, 237, 255)
                                        : IM_COL32(142, 142, 148, 255);
         dl->AddText(ImVec2(textX, wp.y + (h - ImGui::GetTextLineHeight()) * 0.5f + 1.0f),
                     textCol, tabs[i].label);
-        if (gFontSemibold) ImGui::PopFont();
 
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             clickedTab = i;
@@ -1415,7 +1298,7 @@ static int PanelHeader(const PanelTabDef* tabs, int count, int active) {
     return clickedTab;
 }
 
-static bool ComponentHeader(const char* label, bool* open, int glyph, GLuint icon = 0) {
+static bool ComponentHeader(const char* label, bool* open, GLuint icon) {
     ImGui::PushID(label);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1426,25 +1309,13 @@ static bool ComponentHeader(const char* label, bool* open, int glyph, GLuint ico
     const bool hovered = ImGui::IsItemHovered();
     if (ImGui::IsItemClicked()) *open = !*open;
 
-    const ImU32 bg = hovered ? IM_COL32(48, 48, 52, 255) : IM_COL32(40, 40, 44, 255);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, 4.0f);
-    dl->AddRectFilled(p, ImVec2(p.x + 2.0f, p.y + h),
-                      *open ? ImGui::GetColorU32(kAccent) : IM_COL32(70, 70, 76, 255), 1.0f);
-
-    DrawChevron(dl, ImVec2(p.x + 14.0f, p.y + h * 0.5f), 8.0f, *open,
-                IM_COL32(178, 178, 184, 255));
-
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
+                      hovered ? IM_COL32(32, 32, 32, 255) : IM_COL32(20, 20, 20, 255));
+    DrawIcon(dl, *open ? gIcons.chevronDown : gIcons.chevronRight,
+             ImVec2(p.x + 12.0f, p.y + h * 0.5f), 9.0f);
     const float iconSize = 14.0f;
     const float iconX = p.x + 25.0f;
-    const float iconY = p.y + (h - iconSize) * 0.5f;
-    if (icon) {
-        dl->AddImage((ImTextureID)(intptr_t)icon, ImVec2(iconX, iconY),
-                     ImVec2(iconX + iconSize, iconY + iconSize), ImVec2(0, 0), ImVec2(1, 1),
-                     IM_COL32(206, 206, 212, 255));
-    } else {
-        DrawComponentGlyph(dl, ImVec2(iconX + iconSize * 0.5f, p.y + h * 0.5f), glyph,
-                           IM_COL32(201, 201, 207, 255));
-    }
+    DrawIcon(dl, icon, ImVec2(iconX + iconSize * 0.5f, p.y + h * 0.5f), iconSize);
 
     if (gFontSemibold) ImGui::PushFont(gFontSemibold);
     dl->AddText(ImVec2(iconX + iconSize + 8.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
@@ -1468,13 +1339,11 @@ static bool IconTextButton(const char* id, GLuint icon, const char* label, ImVec
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     ImU32 bg = accent
-        ? (held ? IM_COL32(31, 82, 158, 255) : hovered ? IM_COL32(51, 107, 194, 255)
-                                                       : IM_COL32(43, 94, 172, 255))
+        ? (held ? IM_COL32(70, 70, 70, 255) : hovered ? IM_COL32(112, 112, 112, 255)
+                                                       : IM_COL32(96, 96, 96, 255))
         : (held ? IM_COL32(78, 78, 84, 255) : hovered ? IM_COL32(64, 64, 70, 255)
                                                       : IM_COL32(50, 50, 55, 255));
-    dl->AddRectFilled(p, pMax, bg, 4.0f);
-    if (accent && hovered)
-        dl->AddRect(p, pMax, IM_COL32(110, 160, 235, 255), 4.0f);
+    dl->AddRectFilled(p, pMax, bg);
 
     const float width = pMax.x - p.x;
     const float height = pMax.y - p.y;
@@ -1488,17 +1357,7 @@ static bool IconTextButton(const char* id, GLuint icon, const char* label, ImVec
         const ImU32 iconCol = accent ? IM_COL32(255, 255, 255, 245)
                                      : IM_COL32(212, 212, 218, 255);
         const ImVec2 iconCenter(startX + iconSize * 0.5f, midY);
-        if (icon == gIcons.plus && gIcons.plus) {
-            dl->AddLine(ImVec2(iconCenter.x - 4.5f, iconCenter.y),
-                        ImVec2(iconCenter.x + 4.5f, iconCenter.y), iconCol, 1.5f);
-            dl->AddLine(ImVec2(iconCenter.x, iconCenter.y - 4.5f),
-                        ImVec2(iconCenter.x, iconCenter.y + 4.5f), iconCol, 1.5f);
-        } else {
-            dl->AddImage((ImTextureID)(intptr_t)icon,
-                         ImVec2(startX, midY - iconSize * 0.5f),
-                         ImVec2(startX + iconSize, midY + iconSize * 0.5f),
-                         ImVec2(0, 0), ImVec2(1, 1), iconCol);
-        }
+        DrawIcon(dl, icon, iconCenter, iconSize, iconCol);
     }
     dl->AddText(ImVec2(startX + iconSize + gap, midY - ImGui::GetTextLineHeight() * 0.5f),
                 accent ? IM_COL32(255, 255, 255, 255) : IM_COL32(216, 216, 222, 255), label);
@@ -1506,28 +1365,6 @@ static bool IconTextButton(const char* id, GLuint icon, const char* label, ImVec
     ImGui::PopID();
     return pressed;
 }
-
-static void DrawSpeakerIcon(ImDrawList* dl, ImVec2 c, float size, ImU32 col) {
-    const float s = size * 0.5f;
-    ImVec2 body[4] = {
-        ImVec2(c.x - s * 0.82f, c.y - s * 0.24f),
-        ImVec2(c.x - s * 0.46f, c.y - s * 0.24f),
-        ImVec2(c.x - s * 0.04f, c.y - s * 0.68f),
-        ImVec2(c.x - s * 0.04f, c.y + s * 0.68f),
-    };
-    dl->AddConvexPolyFilled(body, 4, col);
-    dl->AddLine(ImVec2(c.x - s * 0.46f, c.y + s * 0.24f),
-                ImVec2(c.x - s * 0.04f, c.y + s * 0.68f), col, 1.4f);
-    dl->AddBezierCubic(ImVec2(c.x + s * 0.18f, c.y - s * 0.34f),
-                       ImVec2(c.x + s * 0.62f, c.y - s * 0.12f),
-                       ImVec2(c.x + s * 0.62f, c.y + s * 0.12f),
-                       ImVec2(c.x + s * 0.18f, c.y + s * 0.34f), col, 1.4f);
-    dl->AddBezierCubic(ImVec2(c.x + s * 0.30f, c.y - s * 0.60f),
-                       ImVec2(c.x + s * 0.90f, c.y - s * 0.20f),
-                       ImVec2(c.x + s * 0.90f, c.y + s * 0.20f),
-                       ImVec2(c.x + s * 0.30f, c.y + s * 0.60f), col, 1.4f);
-}
-
 
 static bool DrawVector3Row(const char* label, float* v, float speed, const char* fmt) {
     bool changed = false;
@@ -1553,10 +1390,10 @@ static bool DrawVector3Row(const char* label, float* v, float speed, const char*
         ImGui::InvisibleButton("##axis", ImVec2(16.0f, rowH));
         ImGui::PopStyleVar();
         const ImVec2 blockMax = ImGui::GetItemRectMax();
-        dl->AddRectFilled(blockMin, blockMax, axisCols[i], 2.0f, ImDrawFlags_RoundCornersLeft);
+        dl->AddRectFilled(blockMin, blockMax, axisCols[i]);
         dl->AddText(ImVec2(blockMin.x + 6.0f,
                            blockMin.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
-                    IM_COL32(245, 245, 245, 240), axisNames[i]);
+                    IM_COL32(35, 35, 40, 255), axisNames[i]);
 
         ImGui::SameLine(0, 0);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
@@ -1585,11 +1422,11 @@ static bool ViewportModeButton(const char* id, GLuint icon, const char* label, b
     const bool held = ImGui::IsItemActive();
 
     ImU32 bg = active
-        ? (held ? IM_COL32(31, 82, 158, 255) : hovered ? IM_COL32(51, 107, 194, 255)
-                                                       : IM_COL32(43, 94, 172, 255))
+        ? (held ? IM_COL32(70, 70, 70, 255) : hovered ? IM_COL32(112, 112, 112, 255)
+                                                       : IM_COL32(96, 96, 96, 255))
         : (held ? IM_COL32(74, 74, 80, 255) : hovered ? IM_COL32(60, 60, 66, 255)
                                                       : IM_COL32(40, 40, 45, 210));
-    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, 4.0f);
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg);
 
     const ImU32 col = active ? IM_COL32(255, 255, 255, 255) : IM_COL32(190, 190, 198, 255);
     const ImU32 iconCol = active ? IM_COL32(255, 255, 255, 255) : IM_COL32(196, 198, 206, 255);
@@ -1744,7 +1581,7 @@ static void DrawInspectorObject(Editor& ed) {
     ImGui::TextColored(kTextMuted, "Type: %s", ObjectKindLabel(o, ed.renderer).c_str());
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, 0)) {
+    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
         ImGui::Dummy(ImVec2(0, 2));
         bool changed = false;
         changed |= DrawVector3Row("Position", &o.pos.x, 0.02f, "%.3f");
@@ -1755,7 +1592,7 @@ static void DrawInspectorObject(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Appearance", &openAppearance, 1)) {
+    if (ComponentHeader("Appearance", &openAppearance, gIcons.material)) {
         ImGui::PushItemWidth(-92.0f);
         if (ImGui::ColorEdit3("Color", &o.color.x)) ed.regenerate();
         ImGui::PopItemWidth();
@@ -1764,7 +1601,7 @@ static void DrawInspectorObject(Editor& ed) {
     ImGui::Dummy(ImVec2(0, 3));
 
     if (!o.modelId.empty()) {
-        if (ComponentHeader("FBX Options", &openFBXOptions, 2)) {
+        if (ComponentHeader("FBX Options", &openFBXOptions, gIcons.model)) {
             const std::vector<std::string>* animationNames =
                 ed.renderer.fbxAnimationNames(o.modelId);
             auto modelIt = ed.scene.models.find(o.modelId);
@@ -1774,7 +1611,7 @@ static void DrawInspectorObject(Editor& ed) {
                     ? "<default>"
                     : modelIt->second.animationClip.c_str();
                 ImGui::SetNextItemWidth(-1);
-                if (ImGui::BeginCombo("Autostart Clip", preview)) {
+                if (IconBeginCombo("Autostart Clip", preview)) {
                     if (modelIt != ed.scene.models.end() &&
                         ImGui::Selectable("<default>",
                                           modelIt->second.animationClip.empty()) &&
@@ -1803,12 +1640,12 @@ static void DrawInspectorObject(Editor& ed) {
         ImGui::Dummy(ImVec2(0, 3));
     }
 
-    if (ComponentHeader("Material", &openMaterial, 2, gIcons.material)) {
+    if (ComponentHeader("Material", &openMaterial, gIcons.material)) {
         ImGui::Dummy(ImVec2(0, 2));
         const char* currentMaterial = o.materialId.empty() ? "<none>" : o.materialId.c_str();
         ImGui::TextColored(kTextMuted, "Assigned material");
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##material", currentMaterial)) {
+        if (IconBeginCombo("##material", currentMaterial)) {
             if (ImGui::Selectable("<none>", o.materialId.empty())) {
                 o.materialId.clear();
                 ed.regenerate();
@@ -1856,7 +1693,7 @@ static void DrawInspectorObject(Editor& ed) {
                 const std::string& assignedTexture = o.materialTexIds[materialIndex];
                 const char* currentTex = assignedTexture.empty() ? "<none>" : assignedTexture.c_str();
                 ImGui::SetNextItemWidth(-1);
-                if (ImGui::BeginCombo("##tex", currentTex)) {
+                if (IconBeginCombo("##tex", currentTex)) {
                     if (ImGui::Selectable("<none>", assignedTexture.empty())) {
                         o.materialTexIds[materialIndex].clear();
                         ed.regenerate();
@@ -1891,9 +1728,9 @@ static void DrawInspectorObject(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Physics", &openPhysics, 3)) {
+    if (ComponentHeader("Physics", &openPhysics, gIcons.collider)) {
         ImGui::PushItemWidth(-112.0f);
-        bool physicsChanged = ImGui::Checkbox("Physics Body", &o.physicsEnabled);
+        bool physicsChanged = IconCheckbox("Physics Body", &o.physicsEnabled);
         if (o.physicsEnabled) {
             const char* bodyTypes[] = {"Static", "Dynamic"};
             int bodyType = o.physicsDynamic ? 1 : 0;
@@ -1971,7 +1808,7 @@ static void DrawInspectorLight(Editor& ed) {
     ImGui::TextColored(kTextMuted, "Type: %s light", typeName);
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, 0)) {
+    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
         ImGui::Dummy(ImVec2(0, 2));
         bool changed = false;
         changed |= DrawVector3Row("Position", &l.pos.x, 0.02f, "%.3f");
@@ -1982,14 +1819,14 @@ static void DrawInspectorLight(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Light", &openLight, 4, gIcons.light)) {
+    if (ComponentHeader("Light", &openLight, gIcons.light)) {
         ImGui::PushItemWidth(-112.0f);
         bool lightChanged = ImGui::ColorEdit3("Color", &l.color.x);
         lightChanged |= ImGui::DragFloat("Intensity", &l.intensity, 0.01f, 0.0f, 100.0f, "%.3f");
         const char* rangeLabel = l.type == LightType::Point ? "Radius" : "Range";
         lightChanged |= ImGui::DragFloat(rangeLabel, &l.range, 0.1f, 0.1f, 100.0f);
         if (l.type == LightType::Point)
-            lightChanged |= ImGui::Checkbox("Strict Attenuation", &l.strictAttenuation);
+            lightChanged |= IconCheckbox("Strict Attenuation", &l.strictAttenuation);
         if (l.type == LightType::Spot) {
             lightChanged |= ImGui::DragFloat("Outer Angle", &l.outerDeg, 0.5f, 1.0f, 89.0f);
             lightChanged |= ImGui::DragFloat("Inner Angle", &l.innerDeg, 0.5f, 0.5f, 88.0f);
@@ -2038,14 +1875,14 @@ static void DrawInspectorSound(Editor& ed) {
     ImGui::TextColored(kTextMuted, "Type: sound");
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, 0)) {
+    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
         ImGui::Dummy(ImVec2(0, 2));
         if (DrawVector3Row("Position", &s.pos.x, 0.02f, "%.3f")) ed.regenerate();
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Sound", &openSound, 6, gIcons.sound)) {
+    if (ComponentHeader("Sound", &openSound, gIcons.sound)) {
         ImGui::TextColored(kTextMuted, "File:");
         ImGui::TextWrapped("%s", s.path.empty() ? "<none>" : s.path.c_str());
         if (ImGui::Button("Import / Replace Audio...", ImVec2(-1, 22))) {
@@ -2066,9 +1903,9 @@ static void DrawInspectorSound(Editor& ed) {
         changed |= ImGui::SliderFloat("Volume", &s.volume, 0.0f, 1.0f);
         changed |= ImGui::SliderFloat("Pan", &s.pan, -1.0f, 1.0f);
         changed |= ImGui::DragFloat("Range", &s.range, 0.1f, 0.1f, 1000.0f);
-        changed |= ImGui::Checkbox("Loop", &s.loop);
-        changed |= ImGui::Checkbox("Autoplay", &s.autoplay);
-        changed |= ImGui::Checkbox("Spatial (distance / pan)", &s.spatial);
+        changed |= IconCheckbox("Loop", &s.loop);
+        changed |= IconCheckbox("Autoplay", &s.autoplay);
+        changed |= IconCheckbox("Spatial (distance / pan)", &s.spatial);
         ImGui::PopItemWidth();
         if (changed) {
             ed.audio.setVolume(s.name, s.volume);
@@ -2132,14 +1969,14 @@ static void DrawInspectorText(Editor& ed) {
     ImGui::TextColored(kTextMuted, "Type: text render");
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, 0)) {
+    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
         changed |= DrawVector3Row("Position", &t.pos.x, 0.02f, "%.3f");
         if (!t.billboard) changed |= DrawVector3Row("Rotation", &t.rot.x, 0.5f, "%.1f");
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Text", &openText, 2)) {
+    if (ComponentHeader("Text", &openText, gIcons.text)) {
         ImGui::PushItemWidth(-92.0f);
         char textBuf[MAX_TEXT_CHARS + 1];
         std::snprintf(textBuf, sizeof(textBuf), "%s", t.text.c_str());
@@ -2148,8 +1985,8 @@ static void DrawInspectorText(Editor& ed) {
         changed |= ImGui::ColorEdit3("Color", &t.color.x);
         changed |= ImGui::DragFloat("Emission", &t.emission, 0.05f, 0.0f, 20.0f, "%.2f");
         changed |= ImGui::SliderFloat("Alpha", &t.alpha, 0.0f, 1.0f, "%.2f");
-        changed |= ImGui::Checkbox("Billboard", &t.billboard);
-        changed |= ImGui::Checkbox("On Top", &t.onTop);
+        changed |= IconCheckbox("Billboard", &t.billboard);
+        changed |= IconCheckbox("On Top", &t.onTop);
         ImGui::PopItemWidth();
         ImGui::TextColored(kTextMuted, "Runtime supports ASCII only.");
     }
@@ -2173,10 +2010,9 @@ static void DrawInspectorEmpty(Editor& ed) {
     if (gFontSemibold) ImGui::PushFont(gFontSemibold);
     ImGui::TextColored(ImVec4(0.82f, 0.82f, 0.85f, 1.0f), "Nothing selected");
     if (gFontSemibold) ImGui::PopFont();
-    ImGui::TextColored(kTextMuted, "Pick an object, light or sound in the scene to edit it.");
     ImGui::Dummy(ImVec2(0, 7));
 
-    if (ComponentHeader("Scene", &openScene, 5, gIcons.hierarchy)) {
+    if (ComponentHeader("Scene", &openScene, gIcons.hierarchy)) {
         ImGui::TextColored(kTextMuted, "Name:");
         ImGui::SameLine(64.0f);
         ImGui::TextUnformatted("scene");
@@ -2193,23 +2029,22 @@ static void DrawInspectorEmpty(Editor& ed) {
         ImGui::SameLine(64.0f);
         ImGui::TextUnformatted(std::to_string(ed.scene.textures.size()).c_str());
         ImGui::Dummy(ImVec2(0, 4));
-        ImGui::TextColored(kTextMuted, "Use File or the Assets bar to import models and textures.");
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Player Controller", &openPlayerController, 0, gIcons.move)) {
-        bool changed = ImGui::Checkbox("Enabled", &ed.scene.playerController);
+    if (ComponentHeader("Player Controller", &openPlayerController, gIcons.move)) {
+        bool changed = IconCheckbox("Enabled", &ed.scene.playerController);
         if (ed.scene.playerController) {
             changed |= DrawVector3Row("Start Position", &ed.scene.playerStartPos.x, 0.02f, "%.3f");
-            changed |= ImGui::Checkbox("Gravity", &ed.scene.playerGravity);
+            changed |= IconCheckbox("Gravity", &ed.scene.playerGravity);
         }
         if (changed) ed.regenerate();
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Materials", &openMaterials, 2, gIcons.material)) {
+    if (ComponentHeader("Materials", &openMaterials, gIcons.material)) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
         ImGui::BeginChild("##materialList", ImVec2(-1, 96), true);
         ImGui::PopStyleVar();
@@ -2227,10 +2062,10 @@ static void DrawInspectorEmpty(Editor& ed) {
                 const bool hovered = ImGui::IsItemHovered();
                 if (selected)
                     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH),
-                                      IM_COL32(44, 48, 56, 255), 4.0f);
+                                      IM_COL32(56, 56, 56, 255));
                 else if (hovered)
                     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH),
-                                      IM_COL32(36, 36, 40, 255), 4.0f);
+                                      IM_COL32(36, 36, 40, 255));
                 const ImU32 matCol = IM_COL32(
                     (int)(std::clamp(material.color.x, 0.0f, 1.0f) * 190.0f) + 40,
                     (int)(std::clamp(material.color.y, 0.0f, 1.0f) * 190.0f) + 40,
@@ -2301,9 +2136,8 @@ static void DrawHierarchyBody(Editor& ed) {
     {
         const ImVec2 amin = ImGui::GetItemRectMin();
         const ImVec2 amax = ImGui::GetItemRectMax();
-        DrawChevron(ImGui::GetWindowDrawList(),
-                    ImVec2(amax.x - 14.0f, (amin.y + amax.y) * 0.5f), 8.0f, true,
-                    IM_COL32(170, 170, 176, 255));
+        DrawIcon(ImGui::GetWindowDrawList(), gIcons.chevronDown,
+                 ImVec2(amax.x - 12.0f, (amin.y + amax.y) * 0.5f), 8.0f);
     }
     if (ImGui::BeginPopup("##addSceneItem")) {
         if (ImGui::MenuItem("Cube"))        ed.spawnAtCenter(PlaceMode::Cube);
@@ -2337,44 +2171,20 @@ static void DrawHierarchyBody(Editor& ed) {
         const bool hovered = ImGui::IsItemHovered();
         const bool clicked = ImGui::IsItemClicked();
 
-        if (selected)
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), IM_COL32(44, 48, 56, 255), 4.0f);
-        else if (hovered)
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), IM_COL32(36, 36, 40, 255), 4.0f);
-        if (selected)
-            dl->AddRectFilled(ImVec2(p.x, p.y + 4.0f), ImVec2(p.x + 2.5f, p.y + rowH - 4.0f),
-                              ImGui::GetColorU32(kAccent), 1.0f);
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 2.0f),
+                          selected ? IM_COL32(20, 20, 20, 255)
+                                   : hovered ? IM_COL32(48, 48, 48, 255) : IM_COL32(34, 34, 34, 255));
 
         const float iconSize = 14.0f;
         const float iconY = p.y + (rowH - iconSize) * 0.5f;
-        const ImU32 iconCol = selected ? IM_COL32(214, 220, 232, 255)
+        const ImU32 iconCol = selected ? IM_COL32(225, 225, 225, 255)
                                        : IM_COL32(158, 160, 168, 255);
-        if (isLight && gIcons.light) {
-            dl->AddImage((ImTextureID)(intptr_t)gIcons.light, ImVec2(p.x + 10.0f, iconY),
-                         ImVec2(p.x + 10.0f + iconSize, iconY + iconSize),
-                         ImVec2(0, 0), ImVec2(1, 1), iconCol);
-        } else if (isSound) {
-            if (gIcons.sound) {
-                dl->AddImage((ImTextureID)(intptr_t)gIcons.sound, ImVec2(p.x + 10.0f, iconY),
-                             ImVec2(p.x + 10.0f + iconSize, iconY + iconSize),
-                             ImVec2(0, 0), ImVec2(1, 1), iconCol);
-            } else {
-                DrawSpeakerIcon(dl, ImVec2(p.x + 10.0f + iconSize * 0.5f, p.y + rowH * 0.5f),
-                                iconSize, iconCol);
-            }
-        } else if (kind == "text") {
-            dl->AddText(ImVec2(p.x + 13.0f, p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), iconCol, "T");
-        } else if (kind == "sphere") {
-            DrawComponentGlyph(dl, ImVec2(p.x + 10.0f + iconSize * 0.5f, p.y + rowH * 0.5f),
-                               1, iconCol);
-        } else if (gIcons.box) {
-            dl->AddImage((ImTextureID)(intptr_t)gIcons.box, ImVec2(p.x + 10.0f, iconY),
-                         ImVec2(p.x + 10.0f + iconSize, iconY + iconSize),
-                         ImVec2(0, 0), ImVec2(1, 1), iconCol);
-        } else {
-            DrawComponentGlyph(dl, ImVec2(p.x + 10.0f + iconSize * 0.5f, p.y + rowH * 0.5f),
-                               3, iconCol);
-        }
+        const GLuint rowIcon = isLight ? gIcons.light
+                             : isSound ? gIcons.sound
+                             : kind == "text" ? gIcons.text
+                             : kind == "sphere" ? gIcons.sphere
+                             : kind == "collider" ? gIcons.collider : gIcons.box;
+        DrawIcon(dl, rowIcon, ImVec2(p.x + 17.0f, p.y + rowH * 0.5f - 1.0f), 14.0f, iconCol);
 
         const float textY = p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
         dl->AddText(ImVec2(p.x + 32.0f, textY),
@@ -2391,10 +2201,9 @@ static void DrawHierarchyBody(Editor& ed) {
             if (trashHovered)
                 dl->AddRectFilled(ImVec2(trashMin.x - 2, trashMin.y - 2),
                                   ImVec2(trashMin.x + 18, trashMin.y + 18),
-                                  IM_COL32(70, 44, 46, 255), 3.0f);
-            DrawTrashIcon(dl, ImVec2(trashMin.x + 1.0f, trashMin.y + 2.0f), 12.0f,
-                          trashHovered ? IM_COL32(240, 140, 140, 255)
-                                       : IM_COL32(140, 140, 146, 255));
+                                  IM_COL32(70, 44, 46, 255));
+            DrawIcon(dl, gIcons.trash, ImVec2(trashMin.x + 7.0f, trashMin.y + 8.0f), 13.0f,
+                     trashHovered ? IM_COL32(240, 140, 140, 255) : IM_COL32(200, 200, 204, 255));
         }
 
         if (clicked && kind == "text") {
@@ -2492,7 +2301,7 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float pillH = 23.0f;
         const float pillW = std::min(maxW, ImGui::CalcTextSize(pathLabel.c_str()).x + 42.0f);
-        dl->AddRectFilled(p, ImVec2(p.x + pillW, p.y + pillH), IM_COL32(24, 24, 27, 255), 4.0f);
+        dl->AddRectFilled(p, ImVec2(p.x + pillW, p.y + pillH), IM_COL32(24, 24, 27, 255));
         const float iconSize = 14.0f;
         if (gIcons.folder) {
             dl->AddImage((ImTextureID)(intptr_t)gIcons.folder,
@@ -2513,9 +2322,8 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
     {
         const ImVec2 amin = ImGui::GetItemRectMin();
         const ImVec2 amax = ImGui::GetItemRectMax();
-        DrawChevron(ImGui::GetWindowDrawList(),
-                    ImVec2(amax.x - 14.0f, (amin.y + amax.y) * 0.5f), 8.0f, true,
-                    IM_COL32(170, 170, 176, 255));
+        DrawIcon(ImGui::GetWindowDrawList(), gIcons.chevronDown,
+                 ImVec2(amax.x - 12.0f, (amin.y + amax.y) * 0.5f), 8.0f);
     }
     if (ImGui::BeginPopup("##assetAdd")) {
         if (ImGui::MenuItem("Import Model  (.obj / .fbx)")) ImportModelDialog(ed);
@@ -2580,17 +2388,17 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
             const bool clicked = ImGui::IsItemClicked();
             const bool doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
 
-            ImU32 bg = isSelected ? IM_COL32(45, 52, 62, 255)
-                                  : (hovered ? IM_COL32(38, 38, 42, 255)
-                                             : IM_COL32(31, 31, 35, 255));
-            dl->AddRectFilled(p, ImVec2(p.x + tileW, p.y + tileH), bg, 5.0f);
+            ImU32 bg = isSelected ? IM_COL32(20, 20, 20, 255)
+                                  : (hovered ? IM_COL32(52, 52, 52, 255)
+                                             : IM_COL32(42, 42, 42, 255));
+            dl->AddRectFilled(p, ImVec2(p.x + tileW, p.y + tileH), bg);
             if (isSelected)
                 dl->AddRect(p, ImVec2(p.x + tileW, p.y + tileH),
-                            ImGui::GetColorU32(kAccent), 5.0f, 0, 1.4f);
+                            ImGui::GetColorU32(kAccent), 0.0f, 0, 1.4f);
 
             const ImVec2 wellMin(p.x + 5.0f, p.y + 5.0f);
             const ImVec2 wellMax(p.x + tileW - 5.0f, p.y + 61.0f);
-            dl->AddRectFilled(wellMin, wellMax, IM_COL32(22, 22, 25, 255), 4.0f);
+            dl->AddRectFilled(wellMin, wellMax, bg);
 
             int thumbW = 0, thumbH = 0;
             const GLuint thumb = isImage ? ThumbnailForFile(entry.first, &thumbW, &thumbH) : 0;
@@ -2609,35 +2417,20 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
                     imgMin = ImVec2(center.x - drawW * 0.5f, center.y - drawH * 0.5f);
                     imgMax = ImVec2(center.x + drawW * 0.5f, center.y + drawH * 0.5f);
                 }
-                dl->AddImageRounded((ImTextureID)(intptr_t)thumb, imgMin, imgMax,
-                                    ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f);
+                dl->AddImage((ImTextureID)(intptr_t)thumb, imgMin, imgMax,
+                                    ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255));
             } else {
                 const ImU32 iconCol = isDir ? IM_COL32(209, 180, 121, 255)
                                             : IM_COL32(164, 169, 180, 255);
                 const ImVec2 center((wellMin.x + wellMax.x) * 0.5f,
                                     (wellMin.y + wellMax.y) * 0.5f);
-                if (isDir && gIcons.folder) {
-                    const float iconSize = 34.0f;
-                    dl->AddImage((ImTextureID)(intptr_t)gIcons.folder,
-                                 ImVec2(center.x - iconSize * 0.5f, center.y - iconSize * 0.5f),
-                                 ImVec2(center.x + iconSize * 0.5f, center.y + iconSize * 0.5f),
-                                 ImVec2(0, 0), ImVec2(1, 1), iconCol);
-                } else if (ext == ".scr" && gIcons.script) {
-                    const float iconSize = 30.0f;
-                    dl->AddImage((ImTextureID)(intptr_t)gIcons.script,
-                                 ImVec2(center.x - iconSize * 0.5f, center.y - iconSize * 0.5f),
-                                 ImVec2(center.x + iconSize * 0.5f, center.y + iconSize * 0.5f),
-                                 ImVec2(0, 0), ImVec2(1, 1), iconCol);
-                } else if ((ext == ".mp3" || ext == ".wav" || ext == ".ogg" || ext == ".flac") &&
-                           gIcons.sound) {
-                    const float iconSize = 32.0f;
-                    dl->AddImage((ImTextureID)(intptr_t)gIcons.sound,
-                                 ImVec2(center.x - iconSize * 0.5f, center.y - iconSize * 0.5f),
-                                 ImVec2(center.x + iconSize * 0.5f, center.y + iconSize * 0.5f),
-                                 ImVec2(0, 0), ImVec2(1, 1), iconCol);
-                } else {
-                    DrawAssetGlyph(dl, center, 32.0f, isDir, ext, iconCol);
-                }
+                const bool sound = ext == ".mp3" || ext == ".wav" || ext == ".ogg" || ext == ".flac";
+                const GLuint typeIcon = isDir ? gIcons.folder
+                                      : ext == ".scr" ? gIcons.script
+                                      : sound ? gIcons.sound
+                                      : isImage ? gIcons.image
+                                      : (ext == ".obj" || ext == ".fbx") ? gIcons.model : gIcons.file;
+                DrawIcon(dl, typeIcon, center, 34.0f, iconCol);
             }
 
             const std::string label = EllipsizeText(name, tileW - 12.0f);
@@ -2953,6 +2746,20 @@ int main() {
     LoadUIAsset("move.png", gIcons.move);
     LoadUIAsset("scale.png", gIcons.scale);
     LoadUIAsset("sound.png", gIcons.sound);
+    LoadUIAsset("chevron_down.png", gIcons.chevronDown);
+    LoadUIAsset("chevron_right.png", gIcons.chevronRight);
+    LoadUIAsset("trash.png", gIcons.trash);
+    LoadUIAsset("close.png", gIcons.close);
+    LoadUIAsset("minimize.png", gIcons.minimize);
+    LoadUIAsset("maximize.png", gIcons.maximize);
+    LoadUIAsset("restore.png", gIcons.restore);
+    LoadUIAsset("check.png", gIcons.check);
+    LoadUIAsset("sphere.png", gIcons.sphere);
+    LoadUIAsset("collider.png", gIcons.collider);
+    LoadUIAsset("text.png", gIcons.text);
+    LoadUIAsset("image.png", gIcons.image);
+    LoadUIAsset("model.png", gIcons.model);
+    LoadUIAsset("file.png", gIcons.file);
 
     std::filesystem::path assetRoot = FindAssetsDirectory();
     std::filesystem::path assetBrowserPath = assetRoot;
@@ -3141,7 +2948,7 @@ int main() {
             ImGui::SameLine(0, 6);
             ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHover);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.42f, 0.80f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.34f, 0.34f, 0.34f, 1.0f));
             if (ImGui::Button("Open", ImVec2(96, 26))) open = true;
             ImGui::PopStyleColor(3);
             ImGui::SameLine(0, 6);
@@ -3180,7 +2987,7 @@ int main() {
                 if (ImGui::MenuItem("Import Sound...")) ImportSoundDialog(ed);
                 ImGui::Separator();
                 if (ImGui::MenuItem("Save Project", "Ctrl+S")) saveProject();
-                if (ImGui::MenuItem("Apply & Recompile")) applyScript();
+                if (ImGui::MenuItem("Apply")) applyScript();
                 ImGui::Separator();
                 if (!projectStatus.empty())
                     ImGui::TextColored(projectStatus == "Project saved." ? kTextMuted
@@ -3218,9 +3025,9 @@ int main() {
                 }
                 if (ImGui::MenuItem("Focus Selection", "F")) focusSelection();
                 ImGui::Separator();
-                if (ImGui::MenuItem("Move Gizmo", "1", ed.gizmoMode == GizmoMode::Move))
+                if (IconMenuItem("Move Gizmo", "1", ed.gizmoMode == GizmoMode::Move))
                     ed.gizmoMode = GizmoMode::Move;
-                if (ImGui::MenuItem("Scale Gizmo", "2", ed.gizmoMode == GizmoMode::Scale))
+                if (IconMenuItem("Scale Gizmo", "2", ed.gizmoMode == GizmoMode::Scale))
                     ed.gizmoMode = GizmoMode::Scale;
                 ImGui::EndMenu();
             }
@@ -3242,7 +3049,7 @@ int main() {
         const float leftW = 250.0f;
         const float rightW = 306.0f;
         const float bottomH = 200.0f;
-        const float gap = 6.0f;
+        const float gap = 3.0f;
 
         const ImVec2 root = ImGui::GetCursorScreenPos();
         const float availW = ImGui::GetContentRegionAvail().x;
@@ -3279,7 +3086,11 @@ int main() {
             ImGui::BeginChild("##vpBody", ImVec2(0, 0), false);
             ImGui::PopStyleVar();
 
-            const ImVec2 vpSize = ImGui::GetContentRegionAvail();
+            const float vpMargin = 8.0f;
+            ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + vpMargin, ImGui::GetCursorPosY() + vpMargin));
+            ImVec2 vpSize = ImGui::GetContentRegionAvail();
+            vpSize.x -= vpMargin;
+            vpSize.y -= vpMargin;
             const int vpW = (int)vpSize.x;
             const int vpH = (int)vpSize.y;
 
@@ -3525,12 +3336,6 @@ int main() {
                 const ImVec2 savedCursor = ImGui::GetCursorPos();
                 ImGui::SetCursorScreenPos(ImVec2(imgOrigin.x + 10.0f, imgOrigin.y + 10.0f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 4));
-                {
-                    ImDrawList* dl = ImGui::GetWindowDrawList();
-                    const ImVec2 barMin(imgOrigin.x + 7.0f, imgOrigin.y + 7.0f);
-                    dl->AddRectFilled(barMin, ImVec2(barMin.x + 168.0f, barMin.y + 30.0f),
-                                      IM_COL32(18, 18, 21, 195), 6.0f);
-                }
                 ImGui::SetCursorScreenPos(ImVec2(imgOrigin.x + 10.0f, imgOrigin.y + 10.0f));
                 if (ViewportModeButton("##vpMove", gIcons.move, "Move", ed.gizmoMode == GizmoMode::Move))
                     ed.gizmoMode = GizmoMode::Move;
@@ -3542,19 +3347,6 @@ int main() {
                 ImGui::PopStyleVar();
                 ImGui::SetCursorPos(savedCursor);
                 const bool toolbarHovered = ImGui::IsMouseHoveringRect(toolsMin, toolsMax);
-
-                {
-                    ImDrawList* dl = ImGui::GetWindowDrawList();
-                    const char* hint = "RMB Look    MMB Pan    Scroll Speed    F Focus    Del Delete    Ctrl Snap";
-                    const ImVec2 hintSize = ImGui::CalcTextSize(hint);
-                    const ImVec2 hintMin(imgOrigin.x + 10.0f,
-                                         imgOrigin.y + vpSize.y - hintSize.y - 16.0f);
-                    dl->AddRectFilled(hintMin, ImVec2(hintMin.x + hintSize.x + 20.0f,
-                                                      hintMin.y + hintSize.y + 12.0f),
-                                      IM_COL32(18, 18, 21, 165), 5.0f);
-                    dl->AddText(ImVec2(hintMin.x + 10.0f, hintMin.y + 6.0f),
-                                IM_COL32(142, 146, 154, 225), hint);
-                }
 
                 ImVec2 mouse = ImGui::GetMousePos();
                 float lmX = mouse.x - imgOrigin.x;
@@ -3808,7 +3600,7 @@ int main() {
         ImGui::BeginChild("##panelInspector", ImVec2(rightW, availH), true);
         ImGui::PopStyleVar();
         {
-            PanelTabDef tabs[] = {{"Inspector", gIcons.settings}, {"Scribe", gIcons.script}};
+            PanelTabDef tabs[] = {{"Inspector", gIcons.settings}, {"Script", gIcons.script}};
             const int clicked = PanelHeader(tabs, 2, rightTab);
             if (clicked >= 0) rightTab = clicked;
 
@@ -3819,33 +3611,7 @@ int main() {
             if (rightTab == 0) {
                 DrawInspectorBody(ed);
             } else {
-                {
-                    ImDrawList* dl = ImGui::GetWindowDrawList();
-                    const ImVec2 p = ImGui::GetCursorScreenPos();
-                    const float w = ImGui::GetContentRegionAvail().x;
-                    const float h = 30.0f;
-                    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(32, 32, 36, 255), 4.0f);
-                    const float iconSize = 15.0f;
-                    if (gIcons.script) {
-                        dl->AddImage((ImTextureID)(intptr_t)gIcons.script,
-                                     ImVec2(p.x + 9.0f, p.y + (h - iconSize) * 0.5f),
-                                     ImVec2(p.x + 9.0f + iconSize, p.y + (h + iconSize) * 0.5f),
-                                     ImVec2(0, 0), ImVec2(1, 1), IM_COL32(214, 214, 220, 255));
-                    }
-                    if (gFontSemibold) ImGui::PushFont(gFontSemibold);
-                    dl->AddText(ImVec2(p.x + 31.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-                                IM_COL32(230, 230, 235, 255), "scribe.scr");
-                    if (gFontSemibold) ImGui::PopFont();
-
-                    int lineCount = 1;
-                    for (const char* c = scriptBuf; *c; ++c) if (*c == '\n') ++lineCount;
-                    const std::string meta = std::to_string(lineCount) + " lines";
-                    const float metaW = ImGui::CalcTextSize(meta.c_str()).x;
-                    dl->AddText(ImVec2(p.x + w - metaW - 10.0f,
-                                       p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-                                IM_COL32(132, 132, 140, 255), meta.c_str());
-                    ImGui::Dummy(ImVec2(0, h + 5.0f));
-                }
+                ImGui::TextUnformatted("scribe.scr");
 
                 const float scriptH = std::max(80.0f, ImGui::GetContentRegionAvail().y - 46.0f);
                 ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.070f, 0.070f, 0.076f, 1.0f));
@@ -3856,7 +3622,7 @@ int main() {
                 if (gFontMono) ImGui::PopFont();
                 ImGui::PopStyleColor(2);
                 ImGui::Dummy(ImVec2(0, 5));
-                if (IconTextButton("##applyScript", 0, "Apply & Recompile", ImVec2(-1, 30), true))
+                if (IconTextButton("##applyScript", 0, "Apply", ImVec2(-1, 30), true))
                     applyScript();
             }
 
