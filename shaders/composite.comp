@@ -285,8 +285,10 @@ void main() {
         float metallic = clamp(mat.x, 0.0, 1.0);
         vec3 specular = U.params3.z > 0.0 ? imageLoad(directSpec, ip).rgb : blurSpecular(ip);
         vec3 direct = alb.rgb * imageLoad(dirCur, ip).rgb * (1.0 - metallic) + specular;
-        vec3 gi = imageLoad(giCur, ip).rgb;
-        lit = direct + alb.rgb * gi * (1.0 - metallic);
+        vec3 gi = U.params3.z > 0.0
+            ? yCoCgToLinear(imageLoad(giCur, ip).rgb)
+            : imageLoad(giCur, ip).rgb;
+        lit = direct + alb.rgb * gi * U.ssrParams.w * (1.0 - metallic);
         uint mode = U.misc1.y;                                 
         if (mode != 2u) color += direct;
         if (mode != 1u) color += alb.rgb * gi * (1.0 - metallic);

@@ -510,6 +510,7 @@ struct FrameUBO {
     float fogParams[4];
     float fogParams2[4];
     float fogParams3[4];
+    uint32_t misc5[4];
 };
 
 struct Camera { V3 pos{0, 2.5f, 8.5f}; float yaw = 0, pitch = 0; };   
@@ -1447,7 +1448,6 @@ int activeDlssMode = 0;
     cam.yaw = world.camYaw * kPi / 180.0f;
     cam.pitch = std::clamp(world.camPitch * kPi / 180.0f, -1.55f, 1.55f);
     lastCam = cam;
-    uint64_t sceneCullingHash = 0;
     bool temporal = true, spatial = true;
     constexpr uint32_t SOLARI_DI_MODE = 3u;
     uint32_t lightMode = 3;  
@@ -1497,9 +1497,7 @@ int activeDlssMode = 0;
         Scene sc;
         sc.cellSize = world.cacheCellSize;
         sc.proxyMode = true;                             
-        Basis cb = basisOf(cam);
-        buildScene(world, sc, world.cullingEnabled, cam.pos, cb.fwd, cb.right, cb.up,
-                   tanHalf, aspect, 0.01f, 100000.0f);
+        buildScene(world, sc);
         if (sc.truncated) std::fprintf(stderr, "warning: scene truncated (max %u triangles / %u lights)\n", MAX_TRIS, MAX_LIGHTS);
         std::vector<float> proxyVerts;
         RtProxyStats proxyStats = appendRtProxy(sc, proxyVerts, rtProxyParams);
@@ -1849,18 +1847,10 @@ for (auto& nd : bvhNodes)
         }
         flushTextures();
         bool rebuilt = false;
-        const Basis cullingBasis = basisOf(cam);
-        uint64_t cullingHash = world.cullingEnabled
-            ? frustumVisibleHash(world, cam.pos, cullingBasis.fwd,
-                                 cullingBasis.right, cullingBasis.up,
-                                 tanHalf, aspect, 0.01f, 100000.0f)
-            : 0;
-        cullingHash ^= world.cullingEnabled ? 0xA5A5A5A5A5A5A5A5ull : 0x5A5A5A5A5A5A5A5Aull;
-        if (world.dirty || cullingHash != sceneCullingHash) {
+        if (world.dirty) {
             if (rebuildWorld()) frame = 0;               
             world.dirty = false;
             rebuilt = true;
-            sceneCullingHash = cullingHash;
         }
         const bool pollShaders = now - lastShaderPoll > 0.5;
         if (pollShaders) lastShaderPoll = now;
@@ -1892,10 +1882,18 @@ for (auto& nd : bvhNodes)
         u.misc4[0] = cacheBudget; u.misc4[1] = cacheCursor; u.misc4[2] = cacheEntries; u.misc4[3] = numTris;
                 const bool nrdEnabled = world.denoise > 0.0f;
         u.params3[0] = 2.5f; u.params3[1] = 12.0f; u.params3[2] = world.denoise; u.params3[3] = world.ssrBlur;
-        u.ssrParams[0] = world.ssrOpacity; u.ssrParams[1] = world.ssrEdgeFade; u.ssrParams[2] = world.ssrTemporal; u.ssrParams[3] = world.ssrRt;
+        u.misc5[0] = world.cullingEnabled ? 1u : 0u;
+        u.misc5[1] = u.misc5[2] = u.misc5[3] = 0u;
+        u.ssrParams[0] = world.ssrOpacity; u.ssrParams[1] = world.ssrEdgeFade; u.ssrParams[2] = world.ssrTemporal; u.ssrParams[3] = world.giIntensity;
         u.motionBlurParams[0] = world.motionBlur; u.motionBlurParams[1] = 24.0f;
-        setV(u.skyZenith,  world.skyZenith  * world.skyIntensity);
-        setV(u.skyHorizon, world.skyHorizon * world.skyIntensity);                                 
+        float sunIntensity = 0.0f;
+        for (const LightDef& light : world.lights) {
+            if (light.type == LIGHT_DIR)
+                sunIntensity = std::max(sunIntensity, std::max(light.intensity, 0.0f));
+        }
+        const float skyScale = world.skyIntensity * sunIntensity;
+        setV(u.skyZenith,  world.skyZenith  * skyScale);
+        setV(u.skyHorizon, world.skyHorizon * skyScale);
 #ifdef RTENGINE_HAS_DLSS
         float jitterX = 0.0f, jitterY = 0.0f;
         if (dlssActive) {

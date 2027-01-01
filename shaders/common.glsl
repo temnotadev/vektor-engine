@@ -30,6 +30,7 @@ layout(set = 0, binding = 1, std140) uniform FrameUBO {
     vec4 fogParams;     // density, anisotropy, height falloff, base height
     vec4 fogParams2;    // max distance, steps, temporal blend, ambient
     vec4 fogParams3;    // enabled, history valid
+    uvec4 misc5;        // camera culling enabled and reserved values
 } U;
 
 struct Tri {
@@ -154,6 +155,17 @@ float rnd(inout uint s) {
 }
 
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 linearToYCoCg(vec3 c) {
+    float y = dot(c, vec3(0.25, 0.5, 0.25));
+    float co = dot(c, vec3(0.5, 0.0, -0.5));
+    float cg = dot(c, vec3(-0.25, 0.5, -0.25));
+    return vec3(y, co, cg);
+}
+vec3 yCoCgToLinear(vec3 c) {
+    float t = c.x - c.z;
+    vec3 rgb = vec3(t + c.y, c.x + c.z, t - c.y);
+    return max(rgb, vec3(0.0));
+}
 
 vec3 skyRadiance(vec3 dir) {
     float t = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
@@ -223,7 +235,26 @@ bool traceClosestMask(vec3 o, vec3 d, float tmax, uint mask, out Hit h) {
 }
 
 
-bool tracePrimary(vec3 o, vec3 d, float tmax, out Hit h) { return traceClosestMask(o, d, tmax, 0x01u, h); }
+bool tracePrimary(vec3 o, vec3 d, float tmax, out Hit h) {
+    if (!traceClosestMask(o, d, tmax, 0x01u, h)) return false;
+    if (U.misc5.x == 0u) return true;
+
+    vec3 delta = o + d * h.t - U.camPos.xyz;
+    float forward = dot(delta, U.camFwd.xyz);
+    if (forward < 1e-2 || forward > 1e5) {
+        h = Hit(0.0, 0u, vec2(0.0));
+        return false;
+    }
+
+    float rightAmount = abs(dot(delta, U.camRight.xyz)) / max(length(U.camRight.xyz), 1e-5);
+    float upAmount = abs(dot(delta, U.camUp.xyz)) / max(length(U.camUp.xyz), 1e-5);
+    if (rightAmount > length(U.camRight.xyz) * forward ||
+        upAmount > length(U.camUp.xyz) * forward) {
+        h = Hit(0.0, 0u, vec2(0.0));
+        return false;
+    }
+    return true;
+}
 
 bool traceClosest(vec3 o, vec3 d, float tmax, out Hit h) { return traceClosestMask(o, d, tmax, 0x02u, h); }
 

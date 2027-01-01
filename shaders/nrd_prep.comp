@@ -17,8 +17,12 @@ layout(set = 0, binding = 40, rgb10_a2) uniform image2D nrdDIHalfNormalRoughness
 layout(set = 0, binding = 41, r32f) uniform image2D nrdDIHalfViewZ;
 
 vec4 packDiffuse(vec4 signal, float viewZ) {
+    vec3 radiance = signal.rgb;
+    if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);
+    radiance = clamp(radiance, vec3(0.0), vec3(65504.0));
     float normHitDist = clamp(signal.a / (3.0 + viewZ * 0.1), 0.0, 1.0);
-    return vec4(signal.rgb, normHitDist);
+    if (isnan(normHitDist) || isinf(normHitDist)) normHitDist = 0.0;
+    return vec4(linearToYCoCg(radiance), normHitDist);
 }
 
 vec4 encodeNormalRoughness(vec3 n, float roughness) {
