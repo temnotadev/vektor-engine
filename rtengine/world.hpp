@@ -479,6 +479,7 @@ struct World {
     uint32_t spawnCounter = 0;
     bool dirty = true;                                
     float gpuFrameMs = 0.0f;
+    bool cullingEnabled = true;
     bool areaLights = true;                           
     int giMode = 1;                                   
     int giRate = 2;                                   
@@ -528,7 +529,7 @@ struct World {
         audio.unloadAll();
         sounds.clear();
         physics.clear();
-        areaLights = true; giMode = 1; giRate = 1; giOffscreenRate = 8; cacheCellSize = 0.3f;
+        areaLights = true; cullingEnabled = true; giMode = 1; giRate = 1; giOffscreenRate = 8; cacheCellSize = 0.3f;
         denoise = 1.0f; ssrBlur = 2.0f; ssrOpacity = 1.0f; ssrEdgeFade = 0.10f; ssrTemporal = 0.90f; ssrRt = 1.0f; motionBlur = 0.0f; dlssMode = 0; camCollide = false; camLocked = false; camRadius = 0.3f;
         playerController = false; playerGravity = true; playerGrounded = false; playerVelocityY = 0.0f;
         playerRadius = 0.3f; playerHeight = 1.8f; playerEyeHeight = 1.62f;
@@ -862,9 +863,66 @@ struct Scene {
     }
 };
 
-inline void buildScene(const World& w, Scene& s) {
+inline float objectCullRadius(const World& w, const Object& o) {
+    if (o.mesh < 0 || o.mesh >= static_cast<int>(w.meshes.size())) return length(o.size);
+    const Mesh& m = w.meshes[o.mesh];
+    float radius = 0.0f;
+    for (const MTri& tri : m.tris) {
+        for (const V3& p : tri.p) {
+            radius = std::max(radius, std::sqrt(
+                (p.x * o.size.x) * (p.x * o.size.x) +
+                (p.y * o.size.y) * (p.y * o.size.y) +
+                (p.z * o.size.z) * (p.z * o.size.z)));
+        }
+    }
+    return radius > 1e-5f ? radius : length(o.size);
+}
+
+inline bool objectInFrustum(const World& w, const Object& o,
+                            V3 cameraPos, V3 cameraFwd, V3 cameraRight, V3 cameraUp,
+                            float tanHalfFov, float aspect,
+                            float nearZ = 0.01f, float farZ = 100000.0f) {
+    const V3 delta = o.pos - cameraPos;
+    const float radius = objectCullRadius(w, o);
+    const float forward = dot(delta, cameraFwd);
+    if (forward + radius < nearZ) return false;
+    if (forward - radius > farZ) return false;
+
+    const float halfVertical = tanHalfFov * std::max(forward, nearZ);
+    const float halfHorizontal = halfVertical * aspect;
+    if (std::fabs(dot(delta, cameraRight)) - radius > halfHorizontal) return false;
+    if (std::fabs(dot(delta, cameraUp)) - radius > halfVertical) return false;
+    return true;
+}
+
+inline uint64_t frustumVisibleHash(const World& w,
+                                   V3 cameraPos, V3 cameraFwd, V3 cameraRight, V3 cameraUp,
+                                   float tanHalfFov, float aspect,
+                                   float nearZ = 0.01f, float farZ = 100000.0f) {
+    uint64_t hash = 1469598103934665603ull;
+    for (size_t i = 0; i < w.objects.size(); ++i) {
+        const Object& o = w.objects[i];
+        if (o.collisionOnly) continue;
+        if (!objectInFrustum(w, o, cameraPos, cameraFwd, cameraRight, cameraUp,
+                             tanHalfFov, aspect, nearZ, farZ)) continue;
+        hash ^= static_cast<uint64_t>(i) + 1;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+inline void buildScene(const World& w, Scene& s,
+                       bool frustumCull = false,
+                       V3 cameraPos = {0, 0, 0},
+                       V3 cameraFwd = {0, 0, -1},
+                       V3 cameraRight = {1, 0, 0},
+                       V3 cameraUp = {0, 1, 0},
+                       float tanHalfFov = 1.0f, float aspect = 1.7777778f,
+                       float nearZ = 0.01f, float farZ = 100000.0f) {
     for (size_t objectIndex = 0; objectIndex < w.objects.size(); ++objectIndex) {
         const Object& o = w.objects[objectIndex];
+        if (frustumCull && !objectInFrustum(w, o, cameraPos, cameraFwd, cameraRight, cameraUp,
+                                             tanHalfFov, aspect, nearZ, farZ)) continue;
         const V3 previousPos = o.previousTransformValid ? o.previousPos : o.pos;
         const V3 previousRot = o.previousTransformValid ? o.previousRot : o.rot;
         const V3 previousSize = o.previousTransformValid ? o.previousSize : o.size;
@@ -1913,6 +1971,10 @@ private:
         } else if (c == "area") {
             if (!need(t, 2, ln, "area on|off")) return;
             w.areaLights = (t[1] == "on" || t[1] == "1" || t[1] == "true");
+            w.dirty = true;
+        } else if (c == "culling") {
+            if (!need(t, 2, ln, "culling on|off")) return;
+            w.cullingEnabled = isOn(t[1]);
             w.dirty = true;
         } else if (c == "denoise") {
             if (!need(t, 2, ln, "denoise on|off|<value 0..4>")) return;

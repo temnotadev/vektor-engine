@@ -627,7 +627,7 @@ static const char* kDefaultScript =
 
 int main(int argc, char** argv) {
     g_uiFontAtlasReady = buildUiFontAtlas();
-    if (g_uiFontAtlasReady) std::printf("Scribe font: Segoe UI raster atlas initialized\n");
+    if (g_uiFontAtlasReady) std::printf("Scribe font: Font raster atlas initialized\n");
     uint32_t W = 1920, H = 1080;
     constexpr int NP = 10;   
     constexpr int NSTAT = NP + 1;
@@ -712,7 +712,7 @@ int activeDlssMode = 0;
     if (!glfwInit()) { std::fprintf(stderr, "glfwInit failed\n"); return 1; }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
-    GLFWwindow* window = glfwCreateWindow((int)W, (int)H, "rt_renderer", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow((int)W, (int)H, "game", nullptr, nullptr);
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
 
@@ -1447,6 +1447,7 @@ int activeDlssMode = 0;
     cam.yaw = world.camYaw * kPi / 180.0f;
     cam.pitch = std::clamp(world.camPitch * kPi / 180.0f, -1.55f, 1.55f);
     lastCam = cam;
+    uint64_t sceneCullingHash = 0;
     bool temporal = true, spatial = true;
     constexpr uint32_t SOLARI_DI_MODE = 3u;
     uint32_t lightMode = 3;  
@@ -1496,7 +1497,9 @@ int activeDlssMode = 0;
         Scene sc;
         sc.cellSize = world.cacheCellSize;
         sc.proxyMode = true;                             
-        buildScene(world, sc);
+        Basis cb = basisOf(cam);
+        buildScene(world, sc, world.cullingEnabled, cam.pos, cb.fwd, cb.right, cb.up,
+                   tanHalf, aspect, 0.01f, 100000.0f);
         if (sc.truncated) std::fprintf(stderr, "warning: scene truncated (max %u triangles / %u lights)\n", MAX_TRIS, MAX_LIGHTS);
         std::vector<float> proxyVerts;
         RtProxyStats proxyStats = appendRtProxy(sc, proxyVerts, rtProxyParams);
@@ -1846,10 +1849,18 @@ for (auto& nd : bvhNodes)
         }
         flushTextures();
         bool rebuilt = false;
-        if (world.dirty) {
+        const Basis cullingBasis = basisOf(cam);
+        uint64_t cullingHash = world.cullingEnabled
+            ? frustumVisibleHash(world, cam.pos, cullingBasis.fwd,
+                                 cullingBasis.right, cullingBasis.up,
+                                 tanHalf, aspect, 0.01f, 100000.0f)
+            : 0;
+        cullingHash ^= world.cullingEnabled ? 0xA5A5A5A5A5A5A5A5ull : 0x5A5A5A5A5A5A5A5Aull;
+        if (world.dirty || cullingHash != sceneCullingHash) {
             if (rebuildWorld()) frame = 0;               
             world.dirty = false;
             rebuilt = true;
+            sceneCullingHash = cullingHash;
         }
         const bool pollShaders = now - lastShaderPoll > 0.5;
         if (pollShaders) lastShaderPoll = now;
@@ -2247,15 +2258,6 @@ common.disocclusionThreshold = 0.01f;
             double total = 0;
             for (double a : passAcc) total += a;
             world.gpuFrameMs = static_cast<float>(total / accFrames);
-            char title[300];
-            std::snprintf(title, sizeof(title),
-                          "game - GPU %.2f ms %zu objects %u lights (area:%s), DI:%s GI:%s rate:%d temporal:%s spatial:%s DI cand:%u bounces:%u view:%u",
-                          total / accFrames, world.objects.size(), numLights, world.areaLights ? "on" : "off",
-            (lightMode == 0 ? "global" : lightMode == 1 ? "tile/grid" : lightMode == 2 ? "BVH" : "solaridi"),
-                          world.giMode == 0 ? "path" : world.giMode == 1 ? "surface cache" : "screen+BVH",
-                          world.giMode == 2 ? (int)world.giOffscreenRate : world.giRate,
-                          temporal ? "on" : "off", spatial ? "on" : "off", candTable[candIdx], giBounces, dbg);
-            glfwSetWindowTitle(window, title);
             std::printf("GPU ms (avg of %d):", accFrames);
             for (int i = 0; i < NSTAT; ++i) std::printf("  %s %.2f", passNames[i], passAcc[i] / accFrames);
             std::printf("\n");
