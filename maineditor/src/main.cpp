@@ -916,78 +916,76 @@ static void drawObjectOutline(Renderer& renderer, const SceneObject& o, const Ve
     renderer.drawLineSegments(verts, color);
 }
 
-static const ImVec4 kAccent      = ImVec4(0.42f, 0.42f, 0.42f, 1.00f);
-static const ImVec4 kAccentHover = ImVec4(0.52f, 0.52f, 0.52f, 1.00f);
-static const ImVec4 kTextMuted   = ImVec4(0.55f, 0.55f, 0.55f, 1.00f);
+static const ImVec4 kAccent      = ImVec4(0.22f, 0.55f, 0.96f, 1.00f);
+static const ImVec4 kAccentHover = ImVec4(0.28f, 0.62f, 1.00f, 0.90f);
+static const ImVec4 kTextMuted   = ImVec4(0.58f, 0.66f, 0.76f, 1.00f);
 
 static const ImU32 kAxisXCol = IM_COL32(222, 74, 108, 255);
 static const ImU32 kAxisYCol = IM_COL32(170, 232, 90, 255);
 static const ImU32 kAxisZCol = IM_COL32(110, 156, 242, 255);
 
-static void ApplyLauraTheme() {
+static void ApplyDefaultImGuiTheme() {
     ImGuiStyle& style = ImGui::GetStyle();
-    ImVec4* c = style.Colors;
+    style = ImGuiStyle();
 
-    c[ImGuiCol_Text]                  = ImVec4(0.87f, 0.87f, 0.88f, 1.00f);
-    c[ImGuiCol_TextDisabled]          = ImVec4(0.48f, 0.48f, 0.50f, 1.00f);
-    c[ImGuiCol_WindowBg]              = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
-    c[ImGuiCol_ChildBg]               = ImVec4(0.141f, 0.141f, 0.141f, 1.00f);
-    c[ImGuiCol_PopupBg]               = ImVec4(0.118f, 0.118f, 0.118f, 1.00f);
-    c[ImGuiCol_Border]                = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
-    c[ImGuiCol_BorderShadow]          = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-    c[ImGuiCol_FrameBg]               = ImVec4(0.220f, 0.220f, 0.220f, 1.00f);
-    c[ImGuiCol_FrameBgHovered]        = ImVec4(0.267f, 0.267f, 0.267f, 1.00f);
-    c[ImGuiCol_FrameBgActive]         = ImVec4(0.314f, 0.314f, 0.314f, 1.00f);
-    c[ImGuiCol_TitleBg]               = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
-    c[ImGuiCol_TitleBgActive]         = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
-    c[ImGuiCol_MenuBarBg]             = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
-    c[ImGuiCol_ScrollbarBg]           = ImVec4(0.118f, 0.118f, 0.118f, 1.00f);
-    c[ImGuiCol_ScrollbarGrab]         = ImVec4(0.260f, 0.260f, 0.272f, 1.00f);
-    c[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.330f, 0.330f, 0.345f, 1.00f);
-    c[ImGuiCol_ScrollbarGrabActive]   = ImVec4(0.400f, 0.400f, 0.420f, 1.00f);
-    c[ImGuiCol_Button]                = ImVec4(0.220f, 0.220f, 0.220f, 1.00f);
-    c[ImGuiCol_ButtonHovered]         = ImVec4(0.275f, 0.275f, 0.275f, 1.00f);
-    c[ImGuiCol_ButtonActive]          = ImVec4(0.329f, 0.329f, 0.329f, 1.00f);
-    c[ImGuiCol_Header]                = ImVec4(0.204f, 0.204f, 0.204f, 1.00f);
-    c[ImGuiCol_HeaderHovered]         = ImVec4(0.259f, 0.259f, 0.259f, 1.00f);
-    c[ImGuiCol_HeaderActive]          = ImVec4(0.306f, 0.306f, 0.306f, 1.00f);
-    c[ImGuiCol_Separator]             = ImVec4(0.078f, 0.078f, 0.078f, 1.00f);
-    c[ImGuiCol_SeparatorHovered]      = kAccent;
-    c[ImGuiCol_SeparatorActive]       = kAccentHover;
-    c[ImGuiCol_Tab]                   = ImVec4(0.105f, 0.105f, 0.111f, 1.00f);
-    c[ImGuiCol_TabHovered]            = ImVec4(0.160f, 0.160f, 0.170f, 1.00f);
-    c[ImGuiCol_TabActive]             = ImVec4(0.140f, 0.140f, 0.148f, 1.00f);
-    c[ImGuiCol_TabUnfocused]          = ImVec4(0.105f, 0.105f, 0.111f, 1.00f);
-    c[ImGuiCol_TabUnfocusedActive]    = ImVec4(0.120f, 0.120f, 0.128f, 1.00f);
-    c[ImGuiCol_TextSelectedBg]        = ImVec4(0.60f, 0.60f, 0.60f, 0.35f);
-    c[ImGuiCol_DragDropTarget]        = kAccent;
-    c[ImGuiCol_CheckMark]             = ImVec4(0.90f, 0.90f, 0.90f, 1.00f);
-    c[ImGuiCol_SliderGrab]            = ImVec4(0.55f, 0.55f, 0.55f, 1.00f);
-    c[ImGuiCol_SliderGrabActive]      = ImVec4(0.70f, 0.70f, 0.70f, 1.00f);
-    c[ImGuiCol_NavHighlight]          = kAccent;
+    ImVec4* colors = style.Colors;
+    colors[ImGuiCol_Text]                 = ImVec4(0.82f, 0.86f, 0.92f, 1.00f);
+    colors[ImGuiCol_TextDisabled]         = ImVec4(0.48f, 0.55f, 0.64f, 1.00f);
+    colors[ImGuiCol_WindowBg]             = ImVec4(0.055f, 0.082f, 0.125f, 1.00f);
+    colors[ImGuiCol_ChildBg]              = ImVec4(0.065f, 0.095f, 0.145f, 1.00f);
+    colors[ImGuiCol_PopupBg]              = ImVec4(0.065f, 0.095f, 0.145f, 0.98f);
+    colors[ImGuiCol_Border]               = ImVec4(0.13f, 0.20f, 0.28f, 1.00f);
+    colors[ImGuiCol_BorderShadow]         = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+    colors[ImGuiCol_FrameBg]              = ImVec4(0.085f, 0.125f, 0.180f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.115f, 0.180f, 0.255f, 1.00f);
+    colors[ImGuiCol_FrameBgActive]        = ImVec4(0.145f, 0.240f, 0.340f, 1.00f);
+    colors[ImGuiCol_TitleBg]              = ImVec4(0.055f, 0.082f, 0.125f, 1.00f);
+    colors[ImGuiCol_TitleBgActive]        = ImVec4(0.065f, 0.095f, 0.145f, 1.00f);
+    colors[ImGuiCol_TitleBgCollapsed]     = ImVec4(0.055f, 0.082f, 0.125f, 1.00f);
+    colors[ImGuiCol_MenuBarBg]            = ImVec4(0.065f, 0.095f, 0.145f, 1.00f);
+    colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.050f, 0.070f, 0.105f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrab]        = ImVec4(0.19f, 0.27f, 0.36f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.24f, 0.35f, 0.46f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.29f, 0.43f, 0.56f, 1.00f);
+    colors[ImGuiCol_CheckMark]            = ImVec4(0.22f, 0.55f, 0.96f, 1.00f);
+    colors[ImGuiCol_SliderGrab]           = ImVec4(0.22f, 0.55f, 0.96f, 0.90f);
+    colors[ImGuiCol_SliderGrabActive]     = ImVec4(0.30f, 0.68f, 1.00f, 1.00f);
+    colors[ImGuiCol_Button]               = ImVec4(0.095f, 0.160f, 0.230f, 1.00f);
+    colors[ImGuiCol_ButtonHovered]        = ImVec4(0.145f, 0.250f, 0.365f, 1.00f);
+    colors[ImGuiCol_ButtonActive]         = ImVec4(0.180f, 0.330f, 0.480f, 1.00f);
+    colors[ImGuiCol_Header]               = ImVec4(0.105f, 0.185f, 0.270f, 1.00f);
+    colors[ImGuiCol_HeaderHovered]        = ImVec4(0.160f, 0.270f, 0.390f, 1.00f);
+    colors[ImGuiCol_HeaderActive]         = ImVec4(0.195f, 0.340f, 0.490f, 1.00f);
+    colors[ImGuiCol_Separator]            = ImVec4(0.16f, 0.24f, 0.32f, 1.00f);
+    colors[ImGuiCol_SeparatorHovered]     = ImVec4(0.30f, 0.52f, 0.78f, 1.00f);
+    colors[ImGuiCol_SeparatorActive]      = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
+    colors[ImGuiCol_ResizeGrip]           = ImVec4(0.26f, 0.59f, 0.98f, 0.20f);
+    colors[ImGuiCol_ResizeGripHovered]    = ImVec4(0.26f, 0.59f, 0.98f, 0.45f);
+    colors[ImGuiCol_ResizeGripActive]     = ImVec4(0.26f, 0.59f, 0.98f, 0.75f);
+    colors[ImGuiCol_Tab]                  = ImVec4(0.16f, 0.16f, 0.17f, 1.00f);
+    colors[ImGuiCol_TabHovered]           = ImVec4(0.26f, 0.26f, 0.27f, 1.00f);
+    colors[ImGuiCol_TabActive]            = ImVec4(0.22f, 0.22f, 0.23f, 1.00f);
+    colors[ImGuiCol_TabUnfocused]         = ImVec4(0.13f, 0.13f, 0.14f, 1.00f);
+    colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.18f, 0.18f, 0.19f, 1.00f);
 
-    style.WindowRounding    = 0.0f;
-    style.ChildRounding     = 0.0f;
-    style.FrameRounding     = 0.0f;
-    style.PopupRounding     = 0.0f;
-    style.ScrollbarRounding = 0.0f;
-    style.GrabRounding      = 0.0f;
-    style.TabRounding       = 0.0f;
-
-    style.WindowBorderSize  = 0.0f;
-    style.ChildBorderSize   = 0.0f;
-    style.FrameBorderSize   = 0.0f;
-    style.TabBorderSize     = 0.0f;
-    style.PopupBorderSize   = 1.0f;
-
-    style.WindowPadding     = ImVec2(10, 10);
-    style.FramePadding      = ImVec2(8, 5);
-    style.ItemSpacing       = ImVec2(8, 6);
-    style.ItemInnerSpacing  = ImVec2(6, 4);
-    style.CellPadding       = ImVec2(4, 3);
-    style.IndentSpacing     = 18.0f;
-    style.ScrollbarSize     = 10.0f;
-    style.GrabMinSize       = 9.0f;
+    style.WindowRounding = 3.0f;
+    style.ChildRounding = 2.0f;
+    style.FrameRounding = 2.0f;
+    style.PopupRounding = 2.0f;
+    style.ScrollbarRounding = 2.0f;
+    style.GrabRounding = 2.0f;
+    style.TabRounding = 2.0f;
+    style.WindowBorderSize = 1.0f;
+    style.ChildBorderSize = 1.0f;
+    style.PopupBorderSize = 1.0f;
+    style.FrameBorderSize = 0.0f;
+    style.WindowPadding = ImVec2(8.0f, 8.0f);
+    style.FramePadding = ImVec2(6.0f, 4.0f);
+    style.ItemSpacing = ImVec2(6.0f, 5.0f);
+    style.ItemInnerSpacing = ImVec2(4.0f, 4.0f);
+    style.ScrollbarSize = 12.0f;
+    style.GrabMinSize = 10.0f;
+    style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
     style.WindowMenuButtonPosition = ImGuiDir_None;
 }
 
@@ -1001,7 +999,7 @@ static std::string EllipsizeText(const std::string& text, float maxWidth) {
 }
 
 static const float kTitleBarHeight = 32.0f;
-static const ImVec4 kTitleBarBg = ImVec4(0.078f, 0.078f, 0.078f, 1.0f);
+static const ImVec4 kTitleBarBg = ImVec4(0.055f, 0.082f, 0.125f, 1.0f);
 
 static bool TitleBarButton(const char* id, float w, float h, bool closeStyle) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
@@ -1027,8 +1025,6 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, barH));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, kTitleBarBg);
-    ImGui::PushStyleColor(ImGuiCol_MenuBarBg, kTitleBarBg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, padY));
@@ -1052,11 +1048,7 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
     float menuRight = 0.0f;
 
     if (ImGui::BeginMenuBar()) {
-        const float iconSize = 18.0f;
-        const ImVec2 iconMin(barPos.x + 12.0f, barPos.y + (barH - iconSize) * 0.5f);
-        DrawIcon(dl, iconTex, ImVec2(iconMin.x + iconSize * 0.5f, iconMin.y + iconSize * 0.5f), iconSize);
-
-        ImGui::SetCursorPosX(iconMin.x - barPos.x + iconSize + 14.0f);
+        ImGui::SetCursorPosX(12.0f);
         drawMenus();
         menuRight = ImGui::GetCursorScreenPos().x - barPos.x;
 
@@ -1066,11 +1058,9 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
             const ImVec2 labelSize = ImGui::CalcTextSize(label.c_str());
             float labelX = std::floor(showPerf ? rightStart - labelSize.x - 14.0f : (barW - labelSize.x) * 0.5f);
             labelX = std::max(labelX, menuRight + 10.0f);
-            ImGui::SetCursorScreenPos(ImVec2(barPos.x + labelX,
-                                             barPos.y + (barH - labelSize.y) * 0.5f - padY));
-            if (gFontSemibold) ImGui::PushFont(gFontSemibold);
-            ImGui::TextColored(ImVec4(0.80f, 0.80f, 0.82f, 1.0f), "%s", label.c_str());
-            if (gFontSemibold) ImGui::PopFont();
+            dl->AddText(ImVec2(barPos.x + labelX,
+                               barPos.y + (barH - labelSize.y) * 0.5f),
+                        IM_COL32(204, 204, 209, 255), label.c_str());
         }
 
         if (showPerf) {
@@ -1086,7 +1076,6 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
                 ImGui::SetTooltip("Simulate scene");
             }
             const float iconSize = 16.0f;
-            DrawIcon(dl, gIcons.play, pc, 14.0f, IM_COL32(235, 235, 238, 255));
             ImGui::PopStyleVar();
         }
 
@@ -1169,7 +1158,6 @@ static void DrawAppTitleBar(GLFWwindow* win, GLuint iconTex, const std::string& 
     }
 
     ImGui::End();
-    ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(3);
 }
 
@@ -1258,7 +1246,7 @@ static int PanelHeader(const PanelTabDef* tabs, int count, int active) {
     const float ww = ImGui::GetWindowWidth();
     const float h = 24.0f;
 
-    dl->AddRectFilled(wp, ImVec2(wp.x + ww, wp.y + h), IM_COL32(27, 27, 27, 255));
+    dl->AddRectFilled(wp, ImVec2(wp.x + ww, wp.y + h), IM_COL32(14, 24, 38, 255));
 
     int clickedTab = -1;
     float x = wp.x;
@@ -1271,7 +1259,7 @@ static int PanelHeader(const PanelTabDef* tabs, int count, int active) {
         const bool isActive = (i == active);
 
         if (isActive || hovered)
-            dl->AddRectFilled(tmin, tmax, isActive ? IM_COL32(40, 40, 40, 255) : IM_COL32(34, 34, 34, 255));
+            dl->AddRectFilled(tmin, tmax, isActive ? IM_COL32(28, 52, 82, 255) : IM_COL32(21, 39, 60, 255));
 
         const float iconSize = 14.0f;
         float textX = tmin.x + 6.0f;
@@ -1310,15 +1298,13 @@ static bool ComponentHeader(const char* label, bool* open, GLuint icon) {
     if (ImGui::IsItemClicked()) *open = !*open;
 
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
-                      hovered ? IM_COL32(32, 32, 32, 255) : IM_COL32(20, 20, 20, 255));
+                      hovered ? IM_COL32(25, 48, 76, 255) : IM_COL32(16, 29, 46, 255));
     DrawIcon(dl, *open ? gIcons.chevronDown : gIcons.chevronRight,
              ImVec2(p.x + 12.0f, p.y + h * 0.5f), 9.0f);
-    const float iconSize = 14.0f;
-    const float iconX = p.x + 25.0f;
-    DrawIcon(dl, icon, ImVec2(iconX + iconSize * 0.5f, p.y + h * 0.5f), iconSize);
+    const float textX = p.x + 25.0f;
 
     if (gFontSemibold) ImGui::PushFont(gFontSemibold);
-    dl->AddText(ImVec2(iconX + iconSize + 8.0f, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+    dl->AddText(ImVec2(textX, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
                 IM_COL32(228, 228, 233, 255), label);
     if (gFontSemibold) ImGui::PopFont();
 
@@ -1370,10 +1356,11 @@ static bool DrawVector3Row(const char* label, float* v, float speed, const char*
     bool changed = false;
     ImGui::PushID(label);
     const float rowH = ImGui::GetFrameHeight();
+    const float labelW = (std::strcmp(label, "Start Position") == 0) ? 128.0f : 78.0f;
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(kTextMuted, "%s", label);
-    ImGui::SameLine(64.0f);
+    ImGui::SameLine(labelW);
 
     const float avail = ImGui::GetContentRegionAvail().x;
     const float gap = 4.0f;
@@ -1397,10 +1384,8 @@ static bool DrawVector3Row(const char* label, float* v, float speed, const char*
 
         ImGui::SameLine(0, 0);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.145f, 0.145f, 0.145f, 1.0f));
         ImGui::SetNextItemWidth(fieldW - 16.0f);
         changed |= ImGui::DragFloat("##v", &v[i], speed, 0.0f, 0.0f, fmt);
-        ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::PopID();
 
@@ -1416,7 +1401,7 @@ static bool ViewportModeButton(const char* id, GLuint icon, const char* label, b
     ImGui::PushID(id);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 size(74.0f, 24.0f);
+    const ImVec2 size(54.0f, 24.0f);
     const bool pressed = ImGui::InvisibleButton("##mode", size);
     const bool hovered = ImGui::IsItemHovered();
     const bool held = ImGui::IsItemActive();
@@ -1570,18 +1555,16 @@ static void DrawInspectorObject(Editor& ed) {
     ImGui::SameLine(64.0f);
     char nameBuf[160];
     std::snprintf(nameBuf, sizeof(nameBuf), "%s", o.name.c_str());
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
     ImGui::SetNextItemWidth(-1);
     if (ImGui::InputText("##objName", nameBuf, sizeof(nameBuf))) {
         o.name = nameBuf;
         ed.regenerate();
     }
-    ImGui::PopStyleColor();
 
     ImGui::TextColored(kTextMuted, "Type: %s", ObjectKindLabel(o, ed.renderer).c_str());
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
+    if (ComponentHeader("Transform", &openTransform, 0)) {
         ImGui::Dummy(ImVec2(0, 2));
         bool changed = false;
         changed |= DrawVector3Row("Position", &o.pos.x, 0.02f, "%.3f");
@@ -1592,7 +1575,7 @@ static void DrawInspectorObject(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Appearance", &openAppearance, gIcons.material)) {
+    if (ComponentHeader("Appearance", &openAppearance, 0)) {
         ImGui::PushItemWidth(-92.0f);
         if (ImGui::ColorEdit3("Color", &o.color.x)) ed.regenerate();
         ImGui::PopItemWidth();
@@ -1601,7 +1584,7 @@ static void DrawInspectorObject(Editor& ed) {
     ImGui::Dummy(ImVec2(0, 3));
 
     if (!o.modelId.empty()) {
-        if (ComponentHeader("FBX Options", &openFBXOptions, gIcons.model)) {
+        if (ComponentHeader("FBX Options", &openFBXOptions, 0)) {
             const std::vector<std::string>* animationNames =
                 ed.renderer.fbxAnimationNames(o.modelId);
             auto modelIt = ed.scene.models.find(o.modelId);
@@ -1640,7 +1623,7 @@ static void DrawInspectorObject(Editor& ed) {
         ImGui::Dummy(ImVec2(0, 3));
     }
 
-    if (ComponentHeader("Material", &openMaterial, gIcons.material)) {
+    if (ComponentHeader("Material", &openMaterial, 0)) {
         ImGui::Dummy(ImVec2(0, 2));
         const char* currentMaterial = o.materialId.empty() ? "<none>" : o.materialId.c_str();
         ImGui::TextColored(kTextMuted, "Assigned material");
@@ -1659,7 +1642,7 @@ static void DrawInspectorObject(Editor& ed) {
             }
             ImGui::EndCombo();
         }
-        if (IconTextButton("##newObjectMaterial", gIcons.plus, "New Material", ImVec2(-1, 26))) {
+        if (IconTextButton("##newObjectMaterial", 0, "New Material", ImVec2(-1, 26))) {
             const std::string id = MakeUniqueMaterialId(ed.scene, o.name + "_mat");
             Material newMaterial;
             newMaterial.name = id;
@@ -1728,7 +1711,7 @@ static void DrawInspectorObject(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Physics", &openPhysics, gIcons.collider)) {
+    if (ComponentHeader("Physics", &openPhysics, 0)) {
         ImGui::PushItemWidth(-112.0f);
         bool physicsChanged = IconCheckbox("Physics Body", &o.physicsEnabled);
         if (o.physicsEnabled) {
@@ -1752,7 +1735,7 @@ static void DrawInspectorObject(Editor& ed) {
     const float addW = 150.0f;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
                          (ImGui::GetContentRegionAvail().x - addW) * 0.5f);
-    if (IconTextButton("##addComponent", gIcons.plus, "Add Component", ImVec2(addW, 26)))
+    if (IconTextButton("##addComponent", 0, "Add Component", ImVec2(addW, 26)))
         ImGui::OpenPopup("##addComponent");
     if (ImGui::BeginPopup("##addComponent")) {
         if (ImGui::MenuItem("Material")) {
@@ -1796,19 +1779,16 @@ static void DrawInspectorLight(Editor& ed) {
     ImGui::SameLine(64.0f);
     char nameBuf[160];
     std::snprintf(nameBuf, sizeof(nameBuf), "%s", l.name.c_str());
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
     ImGui::SetNextItemWidth(-1);
     if (ImGui::InputText("##lightName", nameBuf, sizeof(nameBuf))) {
         l.name = nameBuf;
         ed.regenerate();
     }
-    ImGui::PopStyleColor();
-
     const char* typeName = (l.type == LightType::Spot) ? "spot" : (l.type == LightType::Sun) ? "sun" : "point";
     ImGui::TextColored(kTextMuted, "Type: %s light", typeName);
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
+    if (ComponentHeader("Transform", &openTransform, 0)) {
         ImGui::Dummy(ImVec2(0, 2));
         bool changed = false;
         changed |= DrawVector3Row("Position", &l.pos.x, 0.02f, "%.3f");
@@ -1819,7 +1799,7 @@ static void DrawInspectorLight(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Light", &openLight, gIcons.light)) {
+    if (ComponentHeader("Light", &openLight, 0)) {
         ImGui::PushItemWidth(-112.0f);
         bool lightChanged = ImGui::ColorEdit3("Color", &l.color.x);
         lightChanged |= ImGui::DragFloat("Intensity", &l.intensity, 0.01f, 0.0f, 100.0f, "%.3f");
@@ -1860,7 +1840,6 @@ static void DrawInspectorSound(Editor& ed) {
     ImGui::SameLine(64.0f);
     char nameBuf[160];
     std::snprintf(nameBuf, sizeof(nameBuf), "%s", s.name.c_str());
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
     ImGui::SetNextItemWidth(-1);
     if (ImGui::InputText("##soundName", nameBuf, sizeof(nameBuf))) {
         if (ed.audio.exists(s.name)) {
@@ -1870,19 +1849,17 @@ static void DrawInspectorSound(Editor& ed) {
         s.name = nameBuf;
         ed.regenerate();
     }
-    ImGui::PopStyleColor();
-
     ImGui::TextColored(kTextMuted, "Type: sound");
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
+    if (ComponentHeader("Transform", &openTransform, 0)) {
         ImGui::Dummy(ImVec2(0, 2));
         if (DrawVector3Row("Position", &s.pos.x, 0.02f, "%.3f")) ed.regenerate();
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Sound", &openSound, gIcons.sound)) {
+    if (ComponentHeader("Sound", &openSound, 0)) {
         ImGui::TextColored(kTextMuted, "File:");
         ImGui::TextWrapped("%s", s.path.empty() ? "<none>" : s.path.c_str());
         if (ImGui::Button("Import / Replace Audio...", ImVec2(-1, 22))) {
@@ -1969,14 +1946,14 @@ static void DrawInspectorText(Editor& ed) {
     ImGui::TextColored(kTextMuted, "Type: text render");
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Transform", &openTransform, gIcons.move)) {
+    if (ComponentHeader("Transform", &openTransform, 0)) {
         changed |= DrawVector3Row("Position", &t.pos.x, 0.02f, "%.3f");
         if (!t.billboard) changed |= DrawVector3Row("Rotation", &t.rot.x, 0.5f, "%.1f");
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Text", &openText, gIcons.text)) {
+    if (ComponentHeader("Text", &openText, 0)) {
         ImGui::PushItemWidth(-92.0f);
         char textBuf[MAX_TEXT_CHARS + 1];
         std::snprintf(textBuf, sizeof(textBuf), "%s", t.text.c_str());
@@ -2012,28 +1989,28 @@ static void DrawInspectorEmpty(Editor& ed) {
     if (gFontSemibold) ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, 7));
 
-    if (ComponentHeader("Scene", &openScene, gIcons.hierarchy)) {
+    if (ComponentHeader("Scene", &openScene, 0)) {
         ImGui::TextColored(kTextMuted, "Name:");
-        ImGui::SameLine(64.0f);
+        ImGui::SameLine(76.0f);
         ImGui::TextUnformatted("scene");
         ImGui::TextColored(kTextMuted, "Objects:");
-        ImGui::SameLine(64.0f);
+        ImGui::SameLine(76.0f);
         ImGui::TextUnformatted(std::to_string(ed.scene.objects.size()).c_str());
         ImGui::TextColored(kTextMuted, "Lights:");
-        ImGui::SameLine(64.0f);
+        ImGui::SameLine(76.0f);
         ImGui::TextUnformatted(std::to_string(ed.scene.lights.size()).c_str());
         ImGui::TextColored(kTextMuted, "Sounds:");
-        ImGui::SameLine(64.0f);
+        ImGui::SameLine(76.0f);
         ImGui::TextUnformatted(std::to_string(ed.scene.sounds.size()).c_str());
         ImGui::TextColored(kTextMuted, "Textures:");
-        ImGui::SameLine(64.0f);
+        ImGui::SameLine(76.0f);
         ImGui::TextUnformatted(std::to_string(ed.scene.textures.size()).c_str());
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::Dummy(ImVec2(0, 4));
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Player Controller", &openPlayerController, gIcons.move)) {
+    if (ComponentHeader("Player Controller", &openPlayerController, 0)) {
         bool changed = IconCheckbox("Enabled", &ed.scene.playerController);
         if (ed.scene.playerController) {
             changed |= DrawVector3Row("Start Position", &ed.scene.playerStartPos.x, 0.02f, "%.3f");
@@ -2044,7 +2021,7 @@ static void DrawInspectorEmpty(Editor& ed) {
     }
     ImGui::Dummy(ImVec2(0, 3));
 
-    if (ComponentHeader("Materials", &openMaterials, gIcons.material)) {
+    if (ComponentHeader("Materials", &openMaterials, 0)) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
         ImGui::BeginChild("##materialList", ImVec2(-1, 96), true);
         ImGui::PopStyleVar();
@@ -2062,10 +2039,10 @@ static void DrawInspectorEmpty(Editor& ed) {
                 const bool hovered = ImGui::IsItemHovered();
                 if (selected)
                     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH),
-                                      IM_COL32(56, 56, 56, 255));
+                                      IM_COL32(28, 52, 82, 255));
                 else if (hovered)
                     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH),
-                                      IM_COL32(36, 36, 40, 255));
+                                      IM_COL32(32, 58, 88, 255));
                 const ImU32 matCol = IM_COL32(
                     (int)(std::clamp(material.color.x, 0.0f, 1.0f) * 190.0f) + 40,
                     (int)(std::clamp(material.color.y, 0.0f, 1.0f) * 190.0f) + 40,
@@ -2085,7 +2062,7 @@ static void DrawInspectorEmpty(Editor& ed) {
             }
         }
         ImGui::EndChild();
-        if (IconTextButton("##newMaterial", gIcons.plus, "New Material", ImVec2(-1, 26))) {
+        if (IconTextButton("##newMaterial", 0, "New Material", ImVec2(-1, 26))) {
             const std::string id = ed.scene.makeUniqueMaterialName("material");
             Material material;
             material.name = id;
@@ -2131,14 +2108,8 @@ static void DrawInspectorBody(Editor& ed) {
 }
 
 static void DrawHierarchyBody(Editor& ed) {
-    if (IconTextButton("##addSceneItem", gIcons.plus, "Add", ImVec2(-1, 26)))
+    if (IconTextButton("##addSceneItem", 0, "Add", ImVec2(-1, 26)))
         ImGui::OpenPopup("##addSceneItem");
-    {
-        const ImVec2 amin = ImGui::GetItemRectMin();
-        const ImVec2 amax = ImGui::GetItemRectMax();
-        DrawIcon(ImGui::GetWindowDrawList(), gIcons.chevronDown,
-                 ImVec2(amax.x - 12.0f, (amin.y + amax.y) * 0.5f), 8.0f);
-    }
     if (ImGui::BeginPopup("##addSceneItem")) {
         if (ImGui::MenuItem("Cube"))        ed.spawnAtCenter(PlaceMode::Cube);
         if (ImGui::MenuItem("Sphere"))      ed.spawnAtCenter(PlaceMode::Sphere);
@@ -2172,26 +2143,15 @@ static void DrawHierarchyBody(Editor& ed) {
         const bool clicked = ImGui::IsItemClicked();
 
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 2.0f),
-                          selected ? IM_COL32(20, 20, 20, 255)
-                                   : hovered ? IM_COL32(48, 48, 48, 255) : IM_COL32(34, 34, 34, 255));
-
-        const float iconSize = 14.0f;
-        const float iconY = p.y + (rowH - iconSize) * 0.5f;
-        const ImU32 iconCol = selected ? IM_COL32(225, 225, 225, 255)
-                                       : IM_COL32(158, 160, 168, 255);
-        const GLuint rowIcon = isLight ? gIcons.light
-                             : isSound ? gIcons.sound
-                             : kind == "text" ? gIcons.text
-                             : kind == "sphere" ? gIcons.sphere
-                             : kind == "collider" ? gIcons.collider : gIcons.box;
-        DrawIcon(dl, rowIcon, ImVec2(p.x + 17.0f, p.y + rowH * 0.5f - 1.0f), 14.0f, iconCol);
+                          selected ? IM_COL32(28, 52, 82, 255)
+                                   : hovered ? IM_COL32(32, 58, 88, 255) : IM_COL32(18, 31, 48, 255));
 
         const float textY = p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
-        dl->AddText(ImVec2(p.x + 32.0f, textY),
+        dl->AddText(ImVec2(p.x + 10.0f, textY),
                     selected ? IM_COL32(238, 238, 242, 255) : IM_COL32(203, 203, 210, 255),
                     name);
         const float nameW = ImGui::CalcTextSize(name).x;
-        dl->AddText(ImVec2(p.x + 38.0f + nameW, textY),
+        dl->AddText(ImVec2(p.x + 22.0f + nameW, textY),
                     IM_COL32(122, 122, 130, 255), kind.c_str());
 
         const ImVec2 trashMin(p.x + w - 24.0f, p.y + 4.0f);
@@ -2317,14 +2277,8 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
 
     ImGui::Dummy(ImVec2(0, 2));
 
-    if (IconTextButton("##assetAdd", gIcons.plus, "Add", ImVec2(-1, 25)))
+    if (IconTextButton("##assetAdd", 0, "Add", ImVec2(-1, 25)))
         ImGui::OpenPopup("##assetAdd");
-    {
-        const ImVec2 amin = ImGui::GetItemRectMin();
-        const ImVec2 amax = ImGui::GetItemRectMax();
-        DrawIcon(ImGui::GetWindowDrawList(), gIcons.chevronDown,
-                 ImVec2(amax.x - 12.0f, (amin.y + amax.y) * 0.5f), 8.0f);
-    }
     if (ImGui::BeginPopup("##assetAdd")) {
         if (ImGui::MenuItem("Import Model  (.obj / .fbx)")) ImportModelDialog(ed);
         if (ImGui::MenuItem("Import Texture")) ImportTextureDialog(ed);
@@ -2388,9 +2342,9 @@ static void DrawAssetsBody(Editor& ed, const std::filesystem::path& assetRoot,
             const bool clicked = ImGui::IsItemClicked();
             const bool doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
 
-            ImU32 bg = isSelected ? IM_COL32(20, 20, 20, 255)
-                                  : (hovered ? IM_COL32(52, 52, 52, 255)
-                                             : IM_COL32(42, 42, 42, 255));
+            ImU32 bg = isSelected ? IM_COL32(28, 52, 82, 255)
+                                  : (hovered ? IM_COL32(32, 58, 88, 255)
+                                             : IM_COL32(18, 31, 48, 255));
             dl->AddRectFilled(p, ImVec2(p.x + tileW, p.y + tileH), bg);
             if (isSelected)
                 dl->AddRect(p, ImVec2(p.x + tileW, p.y + tileH),
@@ -2714,16 +2668,18 @@ int main() {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    gFontBody = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.0f);
+    gFontBody = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\CascadiaMono.ttf", 13.0f);
+    if (!gFontBody) gFontBody = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 13.0f);
     if (!gFontBody) gFontBody = io.Fonts->AddFontDefault();
-    gFontSemibold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\seguisb.ttf", 15.0f);
-    if (!gFontSemibold) gFontSemibold = gFontBody;
-    gFontWorld = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 48.0f);
-    gFontMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 14.0f);
+    gFontSemibold = gFontBody;
+    gFontWorld = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 40.0f);
+    if (!gFontWorld) gFontWorld = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\CascadiaMono.ttf", 40.0f);
+    gFontMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\CascadiaMono.ttf", 13.0f);
+    if (!gFontMono) gFontMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 13.0f);
     if (!gFontMono) gFontMono = gFontBody;
     io.FontDefault = gFontBody;
 
-    ApplyLauraTheme();
+    ApplyDefaultImGuiTheme();
     ImGui_ImplGlfw_InitForOpenGL(win, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");
 
@@ -2970,7 +2926,7 @@ int main() {
 
             ImGui::Render();
             glViewport(0, 0, winW, winH);
-            glClearColor(0.09f, 0.09f, 0.09f, 1.0f);
+            glClearColor(0.055f, 0.082f, 0.125f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             glfwSwapBuffers(win);
@@ -3037,13 +2993,11 @@ int main() {
         ImGui::SetNextWindowSize(ImVec2(ImGui::GetIO().DisplaySize.x,
                                        ImGui::GetIO().DisplaySize.y - kTitleBarHeight));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.058f, 0.058f, 0.062f, 1.0f));
         ImGui::Begin("Host", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                      ImGuiWindowFlags_NoScrollWithMouse);
-        ImGui::PopStyleColor();
         ImGui::PopStyleVar();
 
         const float leftW = 250.0f;
@@ -3064,7 +3018,7 @@ int main() {
         ImGui::BeginChild("##panelHierarchy", ImVec2(leftW, topH), true);
         ImGui::PopStyleVar();
         {
-            PanelTabDef tabs[] = {{"Scene Hierarchy", gIcons.hierarchy}};
+            PanelTabDef tabs[] = {{"Scene Hierarchy", 0}};
             PanelHeader(tabs, 1, 0);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
             ImGui::BeginChild("##hierpBody", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -3079,7 +3033,7 @@ int main() {
         ImGui::BeginChild("##panelViewport", ImVec2(centerW, topH), true);
         ImGui::PopStyleVar();
         {
-            PanelTabDef tabs[] = {{"Viewport", gIcons.box}};
+            PanelTabDef tabs[] = {{"Viewport", 0}};
             PanelHeader(tabs, 1, 0);
 
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -3321,15 +3275,10 @@ int main() {
                             std::clamp(170 + (int)(l.color.y * 85.0f), 0, 255),
                             std::clamp(170 + (int)(l.color.z * 85.0f), 0, 255),
                             235);
-                        dl->AddCircleFilled(sp, iconHalf + 2.0f,
-                                            selected ? IM_COL32(255, 196, 64, 110)
-                                                     : IM_COL32(0, 0, 0, 120));
                         dl->AddImage((ImTextureID)(intptr_t)gIcons.light,
                                      ImVec2(sp.x - iconHalf, sp.y - iconHalf),
                                      ImVec2(sp.x + iconHalf, sp.y + iconHalf),
                                      ImVec2(0, 0), ImVec2(1, 1), tint);
-                        if (selected)
-                            dl->AddCircle(sp, iconHalf + 3.5f, IM_COL32(255, 210, 80, 255), 50, 1.6f);
                     }
                 }
 
@@ -3337,11 +3286,11 @@ int main() {
                 ImGui::SetCursorScreenPos(ImVec2(imgOrigin.x + 10.0f, imgOrigin.y + 10.0f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 4));
                 ImGui::SetCursorScreenPos(ImVec2(imgOrigin.x + 10.0f, imgOrigin.y + 10.0f));
-                if (ViewportModeButton("##vpMove", gIcons.move, "Move", ed.gizmoMode == GizmoMode::Move))
+                if (ViewportModeButton("##vpMove", 0, "Move", ed.gizmoMode == GizmoMode::Move))
                     ed.gizmoMode = GizmoMode::Move;
                 const ImVec2 toolsMin = ImGui::GetItemRectMin();
                 ImGui::SameLine(0, 4);
-                if (ViewportModeButton("##vpScale", gIcons.scale, "Scale", ed.gizmoMode == GizmoMode::Scale))
+                if (ViewportModeButton("##vpScale", 0, "Scale", ed.gizmoMode == GizmoMode::Scale))
                     ed.gizmoMode = GizmoMode::Scale;
                 const ImVec2 toolsMax = ImGui::GetItemRectMax();
                 ImGui::PopStyleVar();
@@ -3585,7 +3534,7 @@ int main() {
         ImGui::BeginChild("##panelAssets", ImVec2(bottomW, bottomActualH), true);
         ImGui::PopStyleVar();
         {
-            PanelTabDef tabs[] = {{"Assets", gIcons.folder}};
+            PanelTabDef tabs[] = {{"Assets", 0}};
             PanelHeader(tabs, 1, 0);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 7));
             ImGui::BeginChild("##assetsBody", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -3600,7 +3549,7 @@ int main() {
         ImGui::BeginChild("##panelInspector", ImVec2(rightW, availH), true);
         ImGui::PopStyleVar();
         {
-            PanelTabDef tabs[] = {{"Inspector", gIcons.settings}, {"Script", gIcons.script}};
+            PanelTabDef tabs[] = {{"Inspector", 0}, {"Script", 0}};
             const int clicked = PanelHeader(tabs, 2, rightTab);
             if (clicked >= 0) rightTab = clicked;
 
@@ -3614,13 +3563,10 @@ int main() {
                 ImGui::TextUnformatted("scribe.scr");
 
                 const float scriptH = std::max(80.0f, ImGui::GetContentRegionAvail().y - 46.0f);
-                ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.070f, 0.070f, 0.076f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.82f, 0.84f, 0.86f, 1.0f));
                 if (gFontMono) ImGui::PushFont(gFontMono);
                 ImGui::InputTextMultiline("##script", scriptBuf, sizeof(scriptBuf),
                                           ImVec2(-1, scriptH), ImGuiInputTextFlags_AllowTabInput);
                 if (gFontMono) ImGui::PopFont();
-                ImGui::PopStyleColor(2);
                 ImGui::Dummy(ImVec2(0, 5));
                 if (IconTextButton("##applyScript", 0, "Apply", ImVec2(-1, 30), true))
                     applyScript();
@@ -3637,7 +3583,7 @@ int main() {
 
         ImGui::Render();
         glViewport(0, 0, winW, winH);
-        glClearColor(0.09f, 0.09f, 0.09f, 1.0f);
+        glClearColor(0.055f, 0.082f, 0.125f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
